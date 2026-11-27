@@ -46,11 +46,12 @@ export function splitByGroup(debts: Debt[]): { ungrouped: Debt[]; groups: DebtGr
       ungrouped.push(...members)
       continue
     }
-    const totalBalance = members.reduce((s, d) => s + d.current_balance, 0)
-    const totalStarting = members.reduce((s, d) => s + d.starting_balance, 0)
+    const cents = (n: number) => Math.round(n * 100) / 100
+    const totalBalance = cents(members.reduce((s, d) => s + d.current_balance, 0))
+    const totalStarting = cents(members.reduce((s, d) => s + d.starting_balance, 0))
     const active = members.filter(d => !isInDeferment(d))
-    const totalPayment = active.reduce((s, d) => s + (d.actual_payment ?? d.minimum_payment), 0)
-    const totalMinimum = active.reduce((s, d) => s + d.minimum_payment, 0)
+    const totalPayment = cents(active.reduce((s, d) => s + (d.actual_payment ?? d.minimum_payment), 0))
+    const totalMinimum = cents(active.reduce((s, d) => s + d.minimum_payment, 0))
     const weightedApr = totalBalance > 0
       ? members.reduce((s, d) => s + d.interest_rate * d.current_balance, 0) / totalBalance
       : 0

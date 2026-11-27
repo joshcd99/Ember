@@ -5,6 +5,8 @@ import { useAppData } from "@/contexts/DataContext"
 import { getOccurrencesInRange } from "@/lib/recurrence"
 import { calculatePayoff, type Strategy } from "@/lib/payoff-engine"
 import { splitByGroup } from "@/lib/debt-groups"
+import { reconcileExpected, type ExpectedEvent } from "@/lib/reconcile"
+import { useBankFeed } from "@/hooks/useBankFeed"
 import type { Debt } from "@/types/database"
 import { getMonthlyIncome, getMonthlyBills, getMonthlyMinimums } from "@/lib/mock-data"
 import { formatCurrency } from "@/lib/utils"
@@ -29,6 +31,7 @@ export function Calendar() {
   const [currentMonth, setCurrentMonth] = useState(new Date())
   const [selectedDay, setSelectedDay] = useState<Date | null>(null)
   const [quickAddDate, setQuickAddDate] = useState("")
+  const feed = useBankFeed()
   const [billModalOpen, setBillModalOpen] = useState(false)
   const [incomeModalOpen, setIncomeModalOpen] = useState(false)
   const [transactionModalOpen, setTransactionModalOpen] = useState(false)
@@ -110,21 +113,31 @@ export function Calendar() {
       map.set(key, existing)
     }
 
-    // Bills
+    // Bills and income: an occurrence that already hit the bank (even a
+    // few days early) is inside the current balance — drop it, like the
+    // cash-flow register does
+    const expected: ExpectedEvent[] = []
+    const pendingAdds: Array<{ key: string; add: () => void }> = []
     for (const bill of bills) {
       const occurrences = getOccurrencesInRange(bill, rangeStart, rangeEnd)
       const catColor = billCategories.find(c => c.name === bill.category)?.color
       for (const date of occurrences) {
-        addEvent(date, { type: "bill", name: bill.name, amount: bill.amount, color: catColor })
+        const key = `bill:${bill.id}:${format(date, "yyyy-MM-dd")}`
+        expected.push({ key, date, amount: bill.amount, direction: "out" })
+        pendingAdds.push({ key, add: () => addEvent(date, { type: "bill", name: bill.name, amount: bill.amount, color: catColor }) })
       }
     }
-
-    // Income
     for (const source of incomeSources) {
       const occurrences = getOccurrencesInRange(source, rangeStart, rangeEnd)
       for (const date of occurrences) {
-        addEvent(date, { type: "income", name: source.name, amount: source.amount })
+        const key = `inc:${source.id}:${format(date, "yyyy-MM-dd")}`
+        expected.push({ key, date, amount: source.amount, direction: "in" })
+        pendingAdds.push({ key, add: () => addEvent(date, { type: "income", name: source.name, amount: source.amount }) })
       }
+    }
+    const bankMatches = reconcileExpected(expected, feed, new Date())
+    for (const pa of pendingAdds) {
+      if (!bankMatches.has(pa.key)) pa.add()
     }
 
     // Debt payments (monthly on due_day, stop after projected payoff)
@@ -146,7 +159,7 @@ export function Calendar() {
     }
 
     return map
-  }, [bills, billCategories, incomeSources, calendarDebts, calendarStart, calendarEnd, monthStart, calendarPayoffDates])
+  }, [bills, billCategories, incomeSources, calendarDebts, calendarStart, calendarEnd, monthStart, calendarPayoffDates, feed])
 
   // Build a full events map from today to the calendar end (for running balance)
   const fullEventsMap = useMemo(() => {
@@ -158,24 +171,34 @@ export function Calendar() {
     const gapStart = today
     const gapEnd = calendarStart
 
+    const gapExpected: ExpectedEvent[] = []
+    const gapAdds: Array<{ key: string; add: () => void }> = []
+    const push = (date: Date, event: DayEvent) => {
+      const key = format(date, "yyyy-MM-dd")
+      const existing = map.get(key) ?? []
+      existing.push(event)
+      map.set(key, existing)
+    }
     for (const bill of bills) {
       const occurrences = getOccurrencesInRange(bill, gapStart, gapEnd)
       const catColor = billCategories.find(c => c.name === bill.category)?.color
       for (const date of occurrences) {
-        const key = format(date, "yyyy-MM-dd")
-        const existing = map.get(key) ?? []
-        existing.push({ type: "bill", name: bill.name, amount: bill.amount, color: catColor })
-        map.set(key, existing)
+        const k = `bill:${bill.id}:${format(date, "yyyy-MM-dd")}`
+        gapExpected.push({ key: k, date, amount: bill.amount, direction: "out" })
+        gapAdds.push({ key: k, add: () => push(date, { type: "bill", name: bill.name, amount: bill.amount, color: catColor }) })
       }
     }
     for (const source of incomeSources) {
       const occurrences = getOccurrencesInRange(source, gapStart, gapEnd)
       for (const date of occurrences) {
-        const key = format(date, "yyyy-MM-dd")
-        const existing = map.get(key) ?? []
-        existing.push({ type: "income", name: source.name, amount: source.amount })
-        map.set(key, existing)
+        const k = `inc:${source.id}:${format(date, "yyyy-MM-dd")}`
+        gapExpected.push({ key: k, date, amount: source.amount, direction: "in" })
+        gapAdds.push({ key: k, add: () => push(date, { type: "income", name: source.name, amount: source.amount }) })
       }
+    }
+    const gapMatches = reconcileExpected(gapExpected, feed, new Date())
+    for (const ga of gapAdds) {
+      if (!gapMatches.has(ga.key)) ga.add()
     }
     for (const debt of calendarDebts) {
       const dueDay = debt.due_day
@@ -201,7 +224,7 @@ export function Calendar() {
       }
     }
     return map
-  }, [eventsMap, calendarStart, bills, billCategories, incomeSources, calendarDebts, calendarPayoffDates])
+  }, [eventsMap, calendarStart, bills, billCategories, incomeSources, calendarDebts, calendarPayoffDates, feed])
 
   // Build running balance map from today through the visible calendar
   const balanceMap = useMemo(() => {
@@ -361,7 +384,7 @@ export function Calendar() {
                             "text-[10px] ml-auto flex-shrink-0",
                             event.type === "income" ? "text-success" : "text-muted-foreground",
                           )}>
-                            {event.type === "income" ? "+" : "-"}${event.amount >= 1000 ? `${(event.amount / 1000).toFixed(1)}k` : event.amount}
+                            {event.type === "income" ? "+" : "-"}${event.amount >= 1000 ? `${(event.amount / 1000).toFixed(1)}k` : +event.amount.toFixed(2)}
                           </span>
                         </div>
                       ))}

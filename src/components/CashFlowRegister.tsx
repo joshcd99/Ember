@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useState } from "react"
+import { useMemo, useState } from "react"
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { useAppData } from "@/contexts/DataContext"
-import { useAuth } from "@/contexts/AuthContext"
-import { supabase } from "@/lib/supabase"
 import { getOccurrencesInRange } from "@/lib/recurrence"
 import { splitByGroup } from "@/lib/debt-groups"
-import { reconcileExpected, type ExpectedEvent, type FeedTxn } from "@/lib/reconcile"
+import { reconcileExpected, type ExpectedEvent } from "@/lib/reconcile"
+import { useBankFeed } from "@/hooks/useBankFeed"
 import { formatCurrency, formatDate, cn } from "@/lib/utils"
 import { ChevronDown, ChevronUp, ArrowRight } from "lucide-react"
 import { startOfMonth, endOfMonth, addDays } from "date-fns"
@@ -21,39 +20,9 @@ interface RegisterRow {
 
 export function CashFlowRegister() {
   const { bills, incomeSources, debts, transactions, savingsAccount, cashAccounts } = useAppData()
-  const { useMockMode, householdId } = useAuth()
   const [expanded, setExpanded] = useState(false)
 
-  // Recent bank activity on cash accounts, for matching scheduled income
-  // and bills that already hit the account (possibly a few days early)
-  const [feed, setFeed] = useState<FeedTxn[]>([])
-  useEffect(() => {
-    if (useMockMode || !householdId) return
-    let cancelled = false
-    ;(async () => {
-      const { data: accts } = await supabase
-        .from("simplefin_accounts")
-        .select("id, account_kind, linked_savings_account_id")
-        .eq("household_id", householdId)
-      const cashIds = (accts ?? [])
-        .filter(a => a.linked_savings_account_id || a.account_kind === "checking" || a.account_kind === "savings")
-        .map(a => a.id)
-      if (cashIds.length === 0) return
-      const since = new Date()
-      since.setDate(1)
-      since.setDate(since.getDate() - 14)
-      const { data: txns } = await supabase
-        .from("simplefin_transactions")
-        .select("account_id, posted, amount, description")
-        .in("account_id", cashIds)
-        .eq("pending", false)
-        .gte("posted", since.toISOString().slice(0, 10))
-        .order("posted", { ascending: false })
-        .limit(1000)
-      if (!cancelled) setFeed((txns ?? []).map(t => ({ ...t, amount: Number(t.amount) })))
-    })()
-    return () => { cancelled = true }
-  }, [useMockMode, householdId])
+  const feed = useBankFeed()
 
   // Cash accounts the user marked as counted anchor the register; falls
   // back to the lone savings balance when no cash accounts exist
