@@ -1,5 +1,6 @@
 import type { Bill, Debt, IncomeSource } from "@/types/database"
 import { getOccurrencesInRange } from "@/lib/recurrence"
+import { normalizeMerchant } from "@/lib/recurring-detector"
 
 /** A synced bank transaction as the review flow sees it */
 export interface ReviewTxn {
@@ -23,11 +24,31 @@ export interface TxnSuggestion {
 
 const PAYMENT_PATTERN = /payment|pymt|\bpmt\b|autopay|auto pay|thank you|thankyou|epay|bill pay/i
 
+/** Point-of-sale purchases — never bill/debt payments for unrelated names */
+const CARD_PURCHASE = /^\s*(debit card|check card|pos|visa|mastercard|purchase)\b/i
+
+/** Payment-shaped descriptors that justify a no-name-overlap debt match */
+const PAYMENT_ISH = /payment|pymt|\bpmt\b|autopay|auto pay|epay|bill pay|\bach\b|\bloan\b/i
+
 const dayDiff = (a: string, b: string) =>
   Math.abs(new Date(a + "T00:00").getTime() - new Date(b + "T00:00").getTime()) / 86400e3
 
 const amountClose = (actual: number, expected: number) =>
   expected > 0 && Math.abs(actual - expected) <= Math.max(expected * 0.2, 5)
+
+/** Near-exact: the bar for matches where the description says nothing */
+const amountExact = (actual: number, expected: number) =>
+  expected > 0 && Math.abs(actual - expected) <= Math.max(expected * 0.005, 0.5)
+
+/** Any shared merchant token between a transaction and a planned item's name */
+const namesOverlap = (description: string, name: string): boolean => {
+  const a = new Set(normalizeMerchant(description).split(" ").filter(Boolean))
+  if (a.size === 0) return false
+  for (const t of normalizeMerchant(name).split(" ")) {
+    if (t && a.has(t)) return true
+  }
+  return false
+}
 
 /**
  * Best guess at what a bank transaction is: a transfer between own
@@ -71,10 +92,17 @@ export function suggestForTxn(
   const windowEnd = new Date(txn.posted + "T00:00")
   windowEnd.setDate(windowEnd.getDate() + 10)
 
+  const isCardPurchase = CARD_PURCHASE.test(txn.description)
+
   if (!isLiability && txn.amount > 0) {
-    // Deposit on a cash account → planned income nearby?
+    // Deposit on a cash account → planned income nearby? A name match
+    // allows loose amounts; otherwise the amount must be near-exact.
     for (const source of incomeSources) {
-      if (!amountClose(abs, source.amount)) continue
+      const named = namesOverlap(txn.description, source.name)
+      const amountOk = named
+        ? amountClose(abs, source.amount)
+        : source.amount > 0 && Math.abs(abs - source.amount) <= Math.max(source.amount * 0.02, 1)
+      if (!amountOk) continue
       const occ = getOccurrencesInRange(source, windowStart, windowEnd)
       if (occ.some(d => dayDiff(d.toISOString().slice(0, 10), txn.posted) <= 7)) {
         return { kind: "income", refId: source.id, label: `${source.name} (planned income)` }
@@ -83,20 +111,30 @@ export function suggestForTxn(
   }
 
   if (!isLiability && txn.amount < 0) {
-    // Money out of a cash account → planned bill, or a debt payment
+    // Money out of a cash account → planned bill, or a debt payment.
+    // The description has to earn the match: either it names the biller,
+    // or (for ACH-style descriptors, never card purchases) the amount is
+    // near-exact right at the scheduled date.
     for (const bill of bills) {
-      if (!amountClose(abs, bill.amount)) continue
+      const named = namesOverlap(txn.description, bill.name)
+      if (named ? !amountClose(abs, bill.amount) : (isCardPurchase || !amountExact(abs, bill.amount))) continue
       const occ = getOccurrencesInRange(bill, windowStart, windowEnd)
-      if (occ.some(d => dayDiff(d.toISOString().slice(0, 10), txn.posted) <= 7)) {
+      const maxDays = named ? 7 : 3
+      if (occ.some(d => dayDiff(d.toISOString().slice(0, 10), txn.posted) <= maxDays)) {
         return { kind: "bill", refId: bill.id, label: `${bill.name} (planned bill)` }
       }
     }
     for (const debt of debts) {
       const expected = debt.actual_payment ?? debt.minimum_payment
-      if (!amountClose(abs, expected)) continue
+      const named = namesOverlap(txn.description, debt.name)
+      if (named) {
+        if (!amountClose(abs, expected)) continue
+      } else {
+        if (isCardPurchase || !PAYMENT_ISH.test(txn.description) || !amountExact(abs, expected)) continue
+      }
       const day = new Date(txn.posted + "T00:00").getDate()
       const drift = Math.min(Math.abs(day - debt.due_day), 31 - Math.abs(day - debt.due_day))
-      if (drift <= 7) {
+      if (drift <= (named ? 7 : 3)) {
         return { kind: "debt", refId: debt.id, label: `Payment on ${debt.name}` }
       }
     }
