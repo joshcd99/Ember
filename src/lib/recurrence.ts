@@ -85,6 +85,12 @@ function isPastEnd(rec: NormalizedRecurrence, date: Date, occurrenceCount: numbe
   return false
 }
 
+/** A single scheduled occurrence (e.g. a one-off purchase), not a
+ *  recurring commitment — excluded from steady-state monthly math */
+export function isOneOff(item: Recurrent): boolean {
+  return item.recurrence_end_type === "after_occurrences" && (item.recurrence_end_occurrences ?? 0) <= 1
+}
+
 export function getNextDueDate(item: Recurrent, fromDate: Date): Date | null {
   const rec = normalizeRecurrence(item)
   const from = startOfDay(fromDate)

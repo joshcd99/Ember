@@ -1,6 +1,6 @@
 import type { Bill, BillCategory, CategoryGroupBudget, Debt, HouseholdSettings, IncomeSource } from "@/types/database"
 import { getMonthlyIncome } from "@/lib/mock-data"
-import { recurrenceToMonthlyMultiplier } from "@/lib/recurrence"
+import { isOneOff, recurrenceToMonthlyMultiplier } from "@/lib/recurrence"
 import { isInDeferment } from "@/lib/payoff-engine"
 
 export const BUCKET_COLORS = {
@@ -58,6 +58,7 @@ export function computePlannedBuckets(
   let needs = 0, wants = 0, unclassified = 0, savingsDebt = 0
 
   for (const bill of bills) {
+    if (isOneOff(bill)) continue
     const monthly = bill.amount * recurrenceToMonthlyMultiplier(bill)
     const cls = classificationOf(bill.category, categories)
     if (cls === "need") needs += monthly

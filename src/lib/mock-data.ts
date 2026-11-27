@@ -1,5 +1,5 @@
 import type { Debt, IncomeSource, Bill, Transaction, Checkin, SavingsAccount, BillCategory } from "@/types/database"
-import { recurrenceToMonthlyMultiplier, getNextDueDate, normalizeRecurrence } from "@/lib/recurrence"
+import { recurrenceToMonthlyMultiplier, getNextDueDate, normalizeRecurrence , isOneOff } from "@/lib/recurrence"
 import { startOfDay, addDays, addWeeks, addMonths, addYears } from "date-fns"
 import { DEFAULT_BILL_CATEGORIES } from "@/lib/bill-categories"
 import { isInDeferment } from "@/lib/payoff-engine"
@@ -213,7 +213,7 @@ export function getMonthlyIncome(sources: IncomeSource[]): number {
 
 export function getMonthlyBills(bills: Bill[]): number {
   return bills
-    .filter(isCurrentlyActive)
+    .filter(b => isCurrentlyActive(b) && !isOneOff(b))
     .reduce((sum, b) => sum + b.amount * recurrenceToMonthlyMultiplier(b), 0)
 }
 
