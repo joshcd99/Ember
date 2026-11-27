@@ -29,7 +29,13 @@ export function ScenarioBuilder() {
     scenario?.purchases.map(p => ({ label: p.label, amount: String(p.amount), source: p.source, date: p.date ?? "" })) ?? []
   )
   const [raiseSource, setRaiseSource] = useState(scenario?.raise?.sourceId ?? "")
-  const [raiseDelta, setRaiseDelta] = useState(scenario?.raise?.delta ? String(scenario.raise.delta) : "")
+  // Entered annually (matching the Scenarios sliders); stored per-paycheck
+  const [raiseAnnual, setRaiseAnnual] = useState(() => {
+    if (!scenario?.raise?.delta) return ""
+    const src = rawData.incomeSources.find(x => x.id === scenario.raise!.sourceId)
+    if (!src) return ""
+    return String(Math.round(scenario.raise.delta * recurrenceToMonthlyMultiplier(src) * 12))
+  })
 
   // Keep drafts in sync when the scenario is exited elsewhere (banner)
   useEffect(() => {
@@ -37,7 +43,7 @@ export function ScenarioBuilder() {
       setPaidOff(new Set())
       setPurchases([])
       setRaiseSource("")
-      setRaiseDelta("")
+      setRaiseAnnual("")
     }
   }, [scenario])
 
@@ -65,7 +71,7 @@ export function ScenarioBuilder() {
     .reduce((s, p) => s + (Number(p.amount) || 0), 0)
   const totalCash = cashAccounts.filter(a => a.include_in_cash_flow !== false).reduce((s, a) => s + a.current_balance, 0)
   const cashAfter = totalCash - payoffCost - cashPurchases
-  const hasAnything = paidOff.size > 0 || purchases.some(p => Number(p.amount) > 0) || (!!raiseSource && (Number(raiseDelta) || 0) !== 0)
+  const hasAnything = paidOff.size > 0 || purchases.some(p => Number(p.amount) > 0) || (!!raiseSource && (Number(raiseAnnual) || 0) !== 0)
 
   const activate = () => {
     const ids = new Set<string>()
@@ -78,9 +84,14 @@ export function ScenarioBuilder() {
       .filter(p => Number(p.amount) > 0)
       .map(p => ({ label: p.label.trim() || "Purchase", amount: Number(p.amount), source: p.source || "cash", date: p.date || null }))
     if (realPurchases.length > 0) parts.push(realPurchases.map(p => p.label).join(", "))
-    const delta = Number(raiseDelta) || 0
+    const annual = Number(raiseAnnual) || 0
+    const raiseSrc = incomeSources.find(x => x.id === raiseSource)
+    const checksPerYear = raiseSrc ? recurrenceToMonthlyMultiplier(raiseSrc) * 12 : 0
+    const delta = raiseSrc && annual !== 0 && checksPerYear > 0
+      ? Math.round((annual / checksPerYear) * 100) / 100
+      : 0
     const raise = raiseSource && delta !== 0 ? { sourceId: raiseSource, delta } : null
-    if (raise) parts.push(`${delta > 0 ? "+" : ""}${delta}/check ${delta > 0 ? "raise" : "cut"}`)
+    if (raise) parts.push(`${annual > 0 ? "+" : ""}${formatCurrency(annual)}/yr ${annual > 0 ? "raise" : "cut"}`)
     const s: Scenario = {
       name: parts.join(" + ") || "What-if",
       paidOffDebtIds: [...ids],
@@ -177,7 +188,7 @@ export function ScenarioBuilder() {
         </div>
 
         <div className="space-y-1.5">
-          <p className="text-xs font-medium text-muted-foreground">Raise (per paycheck)</p>
+          <p className="text-xs font-medium text-muted-foreground">Raise (annual)</p>
           <div className="flex flex-wrap items-center gap-1.5">
             <select
               value={raiseSource}
@@ -190,25 +201,26 @@ export function ScenarioBuilder() {
               ))}
             </select>
             {raiseSource && (
-              <div className="relative w-28">
+              <div className="relative w-32">
                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">$</span>
                 <Input
                   type="number"
-                  value={raiseDelta}
-                  onChange={e => setRaiseDelta(e.target.value)}
-                  placeholder="+200"
+                  value={raiseAnnual}
+                  onChange={e => setRaiseAnnual(e.target.value)}
+                  placeholder="+5,000"
                   className="h-8 pl-7 text-sm"
                 />
               </div>
             )}
             {raiseSource && (() => {
               const src = incomeSources.find(x => x.id === raiseSource)
-              const delta = Number(raiseDelta) || 0
-              const monthly = src && delta !== 0 ? delta * recurrenceToMonthlyMultiplier(src) : 0
+              const annual = Number(raiseAnnual) || 0
+              const perYear = src ? recurrenceToMonthlyMultiplier(src) * 12 : 0
+              const perCheck = annual !== 0 && perYear > 0 ? annual / perYear : 0
               return (
                 <span className="text-xs text-muted-foreground">
-                  per paycheck (negative for a cut)
-                  {monthly !== 0 && <span className="text-foreground font-medium"> ≈ {formatCurrency(monthly)}/mo · {formatCurrency(monthly * 12)}/yr</span>}
+                  per year, take-home (negative for a cut)
+                  {perCheck !== 0 && <span className="text-foreground font-medium"> ≈ {formatCurrency(perCheck)}/check · {formatCurrency(annual / 12)}/mo</span>}
                 </span>
               )
             })()}
