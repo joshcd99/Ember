@@ -226,11 +226,16 @@ export function FiftyThirtyTwentyCard() {
           </button>
           {sorterOpen && (
             <div className="mt-2 space-y-1.5">
-              {billCategories.map(cat => (
+              {[...billCategories]
+                .sort((a, b) => (a.group_name ?? "￿").localeCompare(b.group_name ?? "￿") || a.name.localeCompare(b.name))
+                .map(cat => (
                 <div key={cat.id} className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1.5 text-sm min-w-0">
                     <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: cat.color }} />
                     <span className="truncate">{cat.name}</span>
+                    {cat.group_name && cat.group_name !== cat.name && (
+                      <span className="text-[10px] text-muted-foreground/60 truncate">{cat.group_name}</span>
+                    )}
                   </span>
                   <div className="flex gap-1 shrink-0">
                     {(["need", "want"] as const).map(cls => (

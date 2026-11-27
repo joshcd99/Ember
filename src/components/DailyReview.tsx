@@ -110,35 +110,46 @@ export function DailyReview() {
     return () => { cancelled = true }
   }, [useMockMode, householdId, monthKey])
 
-  // Learned rules auto-apply to anything still unreviewed
-  useEffect(() => {
-    if (loading || useMockMode || !householdId || rules.size === 0) return
-    const pending = monthTxns
-      .filter(t => !reviews.has(t.id))
-      .map(t => ({ t, rule: rules.get(normalizeMerchant(t.description)) }))
-      .filter((x): x is { t: ReviewTxn; rule: RuleRow } => !!x.rule)
-    if (pending.length === 0) return
-    const rows: TxnReview[] = pending.map(({ t, rule }) => ({
-      sf_txn_id: t.id,
-      kind: rule.kind,
-      bill_id: rule.bill_id,
-      income_source_id: rule.income_source_id,
-      debt_id: rule.debt_id,
-      category: rule.category,
-      auto: true,
-    }))
-    setReviews(prev => {
-      const next = new Map(prev)
-      for (const r of rows) next.set(r.sf_txn_id, r)
-      return next
-    })
-    supabase
-      .from("txn_reviews")
-      .upsert(rows.map(r => ({ household_id: householdId, ...r })), { onConflict: "sf_txn_id" })
-      .then(({ error }) => {
-        if (error) console.error("DailyReview: rule auto-apply failed", error)
-      })
-  }, [loading, useMockMode, householdId, monthTxns, rules, reviews])
+  // Rules never apply silently: a matching rule becomes the row's
+  // pre-filled suggestion, awaiting the user's tap (or accept-all)
+  const ruleSuggestionFor = (txn: ReviewTxn): { label: string; review: Omit<TxnReview, "sf_txn_id" | "auto"> } | null => {
+    const rule = rules.get(normalizeMerchant(txn.description))
+    if (!rule) return null
+    const label =
+      rule.kind === "spending" ? `${rule.category ?? "Spending"} (your rule)`
+      : rule.kind === "transfer" ? "Transfer (your rule)"
+      : rule.kind === "ignore" ? "Skip (your rule)"
+      : rule.kind === "bill" ? `${bills.find(b => b.id === rule.bill_id)?.name ?? "Bill"} (your rule)`
+      : rule.kind === "income" ? `${incomeSources.find(s => s.id === rule.income_source_id)?.name ?? "Income"} (your rule)`
+      : `Payment: ${debts.find(d => d.id === rule.debt_id)?.name ?? "debt"} (your rule)`
+    return {
+      label,
+      review: {
+        kind: rule.kind,
+        bill_id: rule.bill_id,
+        income_source_id: rule.income_source_id,
+        debt_id: rule.debt_id,
+        category: rule.category,
+      },
+    }
+  }
+
+  const suggestionFor = (txn: ReviewTxn): { label: string; review: Omit<TxnReview, "sf_txn_id" | "auto"> } | null => {
+    const fromRule = ruleSuggestionFor(txn)
+    if (fromRule) return fromRule
+    const s = suggestForTxn(txn, monthTxns, accounts, bills, incomeSources, debts)
+    if (!s) return null
+    return {
+      label: s.label,
+      review: {
+        kind: s.kind,
+        bill_id: s.kind === "bill" ? s.refId ?? null : null,
+        income_source_id: s.kind === "income" ? s.refId ?? null : null,
+        debt_id: s.kind === "debt" ? s.refId ?? null : null,
+        category: null,
+      },
+    }
+  }
 
   // Loan accounts' ledgers (interest accrual, fees, the servicer's own
   // bookkeeping) aren't reviewable spending — payments to them are
@@ -247,17 +258,9 @@ export function DailyReview() {
   const acceptAllSuggestions = async () => {
     const rows: TxnReview[] = []
     for (const txn of inboxTxns) {
-      const s = suggestForTxn(txn, monthTxns, accounts, bills, incomeSources, debts)
+      const s = suggestionFor(txn)
       if (!s) continue
-      rows.push({
-        sf_txn_id: txn.id,
-        kind: s.kind,
-        bill_id: s.kind === "bill" ? s.refId ?? null : null,
-        income_source_id: s.kind === "income" ? s.refId ?? null : null,
-        debt_id: s.kind === "debt" ? s.refId ?? null : null,
-        category: null,
-        auto: false,
-      })
+      rows.push({ sf_txn_id: txn.id, auto: false, ...s.review })
     }
     if (rows.length === 0) return
     setReviews(prev => {
@@ -319,12 +322,12 @@ export function DailyReview() {
   if (useMockMode) return null
 
   const isToday = day === toISO(new Date())
-  const suggestedCount = inboxTxns.filter(t => suggestForTxn(t, monthTxns, accounts, bills, incomeSources, debts)).length
+  const suggestedCount = inboxTxns.filter(t => suggestionFor(t)).length
 
   const renderTxnRow = (txn: ReviewTxn, showDate: boolean) => {
     const review = reviews.get(txn.id)
     const account = accounts.get(txn.account_id)
-    const suggestion = review ? null : suggestForTxn(txn, monthTxns, accounts, bills, incomeSources, debts)
+    const suggestion = review ? null : suggestionFor(txn)
     const expanded = expandedTxn === txn.id
 
     return (
@@ -369,13 +372,7 @@ export function DailyReview() {
             {suggestion && (
               <button
                 type="button"
-                onClick={() => assign(txn, {
-                  kind: suggestion.kind,
-                  bill_id: suggestion.kind === "bill" ? suggestion.refId ?? null : null,
-                  income_source_id: suggestion.kind === "income" ? suggestion.refId ?? null : null,
-                  debt_id: suggestion.kind === "debt" ? suggestion.refId ?? null : null,
-                  category: null,
-                })}
+                onClick={() => assign(txn, suggestion.review)}
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-primary/15 text-primary border border-primary/30 hover:bg-primary/25 transition-colors"
               >
                 <Sparkles className="h-3 w-3" /> {suggestion.label}
@@ -425,17 +422,6 @@ export function DailyReview() {
                     </optgroup>
                   )}
                 </select>
-                {billCategories.map(cat => (
-                  <button
-                    key={cat.id}
-                    type="button"
-                    onClick={() => assign(txn, { kind: "spending", bill_id: null, income_source_id: null, debt_id: null, category: cat.name })}
-                    className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] border border-border text-muted-foreground hover:border-primary/50 transition-colors"
-                  >
-                    <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: cat.color }} />
-                    {cat.name}
-                  </button>
-                ))}
                 <button
                   type="button"
                   onClick={() => assign(txn, { kind: "transfer", bill_id: null, income_source_id: null, debt_id: null, category: null })}
@@ -450,6 +436,38 @@ export function DailyReview() {
                 >
                   Skip
                 </button>
+                {(() => {
+                  // Chips grouped by category group, ungrouped last
+                  const byGroup = new Map<string, typeof billCategories>()
+                  for (const c of billCategories) {
+                    const g = c.group_name?.trim() || "Other"
+                    const list = byGroup.get(g) ?? []
+                    list.push(c)
+                    byGroup.set(g, list)
+                  }
+                  const groups = [...byGroup.entries()].sort((a, b) =>
+                    (a[0] === "Other" ? 1 : 0) - (b[0] === "Other" ? 1 : 0) || a[0].localeCompare(b[0]))
+                  return (
+                    <div className="w-full space-y-1">
+                      {groups.map(([group, cats]) => (
+                        <div key={group} className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] uppercase tracking-wide text-muted-foreground/60 min-w-[88px]">{group}</span>
+                          {[...cats].sort((a, b) => a.name.localeCompare(b.name)).map(cat => (
+                            <button
+                              key={cat.id}
+                              type="button"
+                              onClick={() => assign(txn, { kind: "spending", bill_id: null, income_source_id: null, debt_id: null, category: cat.name })}
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] border border-border text-muted-foreground hover:border-primary/50 transition-colors"
+                            >
+                              <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: cat.color }} />
+                              {cat.name}
+                            </button>
+                          ))}
+                        </div>
+                      ))}
+                    </div>
+                  )
+                })()}
                 {newCatOpen ? (
                   <span className="inline-flex items-center gap-1">
                     <input

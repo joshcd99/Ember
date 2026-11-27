@@ -102,6 +102,8 @@ export interface BillCategory {
   created_at: string
   // 50/30/20 bucket; null = not yet sorted
   classification?: "need" | "want" | null
+  // Two-level taxonomy: subcategories share a group (e.g. "Food")
+  group_name?: string | null
 }
 
 // Learned review rule: this merchant always gets this treatment
