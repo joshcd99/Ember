@@ -1,7 +1,7 @@
 import { createContext, useContext, type ReactNode } from "react"
 import { useData, type AppData } from "@/hooks/useData"
 
-const DataContext = createContext<AppData | undefined>(undefined)
+export const DataContext = createContext<AppData | undefined>(undefined)
 
 export function DataProvider({ children }: { children: ReactNode }) {
   const data = useData()

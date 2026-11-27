@@ -19,6 +19,8 @@ import {
 } from "lucide-react"
 import { useState } from "react"
 import { useAuth } from "@/contexts/AuthContext"
+import { useScenario } from "@/contexts/ScenarioContext"
+import { NavLink as RouterNavLink } from "react-router-dom"
 import { useTheme } from "@/hooks/useTheme"
 import { cn } from "@/lib/utils"
 
@@ -37,6 +39,7 @@ const navItems = [
 ]
 
 export function Layout() {
+  const { scenario, setScenario } = useScenario()
   const { signOut, user, useMockMode } = useAuth()
   const { theme, toggleTheme } = useTheme()
   const [mobileOpen, setMobileOpen] = useState(false)
@@ -129,6 +132,17 @@ export function Layout() {
 
       {/* Main content */}
       <main className="flex-1 lg:ml-[220px] min-w-0 overflow-x-hidden">
+        {scenario && (
+          <div className="sticky top-0 z-40 flex flex-wrap items-center gap-2 px-4 py-2 bg-[#8B7EB8] text-white text-sm shadow-md">
+            <span className="font-semibold">🧪 Scenario: {scenario.name || "What-if"}</span>
+            <span className="opacity-80 text-xs">Everything you see is hypothetical — nothing is saved to your real data.</span>
+            <span className="flex-1" />
+            <RouterNavLink to="/scenarios" className="underline underline-offset-2 text-xs font-medium">Edit</RouterNavLink>
+            <button type="button" onClick={() => setScenario(null)} className="rounded-full bg-white/20 hover:bg-white/30 px-2.5 py-0.5 text-xs font-medium transition-colors">
+              Exit scenario
+            </button>
+          </div>
+        )}
         <div className="p-6 pt-20 lg:pt-6 max-w-6xl mx-auto">
           <Outlet />
         </div>

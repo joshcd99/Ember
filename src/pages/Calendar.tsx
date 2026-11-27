@@ -73,7 +73,7 @@ export function Calendar() {
   // Grouped debts (one servicer payment across several loans) appear on the
   // calendar as a single combined payment under the group's name
   const calendarDebts = useMemo(() => {
-    const { ungrouped, groups } = splitByGroup(debts)
+    const { ungrouped, groups } = splitByGroup(debts.filter(d => d.current_balance > 0.01))
     const synthetic: Debt[] = groups.map(g => ({
       ...g.debts[0],
       id: `group:${g.name}`,

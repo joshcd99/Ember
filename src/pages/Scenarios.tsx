@@ -25,6 +25,7 @@ import {
   earliestPromoEndDate,
 } from "@/lib/promo-engine"
 import { SlidersHorizontal, RotateCcw, Lightbulb } from "lucide-react"
+import { ScenarioBuilder } from "@/components/ScenarioBuilder"
 import { Button } from "@/components/ui/button"
 
 // --- Constants ---
@@ -374,6 +375,8 @@ export function Scenarios() {
           <h1 className="font-display text-3xl">What-If Scenarios</h1>
           <p className="text-muted-foreground mt-1">See what a little more fuel does.</p>
         </div>
+
+      <ScenarioBuilder />
         <EmptyState
           icon={<SlidersHorizontal className="h-8 w-8 text-primary" />}
           title="Add debts or savings first"
@@ -408,6 +411,8 @@ export function Scenarios() {
         <h1 className="font-display text-3xl">What-If Scenarios</h1>
         <p className="text-muted-foreground mt-1">See what a little more fuel does.</p>
       </div>
+
+      <ScenarioBuilder />
 
       <div className="grid grid-cols-1 lg:grid-cols-[380px_1fr] gap-6">
         {/* ── Left Column: Variables ── */}

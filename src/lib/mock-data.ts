@@ -219,7 +219,7 @@ export function getMonthlyBills(bills: Bill[]): number {
 
 export function getMonthlyMinimums(debts: Debt[]): number {
   return debts.reduce((sum, d) => {
-    if (isInDeferment(d)) return sum
+    if (isInDeferment(d) || d.current_balance <= 0.01) return sum
     return sum + (d.actual_payment ?? d.minimum_payment)
   }, 0)
 }

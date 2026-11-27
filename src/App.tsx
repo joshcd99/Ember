@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route } from "react-router-dom"
 import { AuthProvider } from "@/contexts/AuthContext"
 import { DataProvider } from "@/contexts/DataContext"
+import { ScenarioProvider } from "@/contexts/ScenarioContext"
 import { AuthGuard } from "@/components/AuthGuard"
 import { Layout } from "@/components/Layout"
 import { Dashboard } from "@/pages/Dashboard"
@@ -21,6 +22,7 @@ export default function App() {
       <AuthProvider>
         <AuthGuard>
           <DataProvider>
+            <ScenarioProvider>
             <Routes>
               <Route element={<Layout />}>
                 <Route path="/" element={<Dashboard />} />
@@ -36,6 +38,7 @@ export default function App() {
                 <Route path="/review" element={<Review />} />
               </Route>
             </Routes>
+            </ScenarioProvider>
           </DataProvider>
         </AuthGuard>
       </AuthProvider>

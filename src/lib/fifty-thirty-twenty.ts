@@ -64,7 +64,7 @@ export function computePlannedBuckets(
   }
 
   for (const d of debts) {
-    if (isInDeferment(d)) continue
+    if (isInDeferment(d) || d.current_balance <= 0.01) continue
     const paying = d.actual_payment ?? d.minimum_payment
     if (opts.excludeDebtIds?.has(d.id)) {
       if (opts.freedToSavings !== false) savingsDebt += paying

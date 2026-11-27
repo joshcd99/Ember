@@ -83,6 +83,7 @@ export function CashFlowRegister() {
     const { ungrouped, groups } = splitByGroup(debts)
     const maxDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate()
     for (const debt of ungrouped) {
+      if (debt.current_balance <= 0.01) continue
       const day = Math.min(debt.due_day, maxDay)
       const payment = debt.actual_payment ?? debt.minimum_payment
       const date = new Date(now.getFullYear(), now.getMonth(), day)
@@ -95,6 +96,7 @@ export function CashFlowRegister() {
       const day = Math.min(group.dueDay, maxDay)
       const date = new Date(now.getFullYear(), now.getMonth(), day)
       const payment = group.debts.reduce((sum, d) => {
+        if (d.current_balance <= 0.01) return sum
         if (d.deferment_end_date && date < new Date(d.deferment_end_date + "T00:00")) return sum
         return sum + (d.actual_payment ?? d.minimum_payment)
       }, 0)
