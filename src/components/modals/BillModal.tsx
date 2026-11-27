@@ -11,9 +11,9 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { useAppData } from "@/contexts/DataContext"
 import type { Bill, Frequency, RecurrenceUnit, RecurrenceEndType } from "@/types/database"
-import { CATEGORY_COLORS } from "@/lib/bill-categories"
+import { AddCategory } from "@/components/AddCategory"
 import { DatePicker } from "@/components/ui/date-picker"
-import { Trash2, Plus, X } from "lucide-react"
+import { Trash2, X } from "lucide-react"
 
 interface BillModalProps {
   open: boolean
@@ -39,7 +39,7 @@ function recurrenceToLegacyFrequency(interval: number, unit: RecurrenceUnit): Fr
 }
 
 export function BillModal({ open, onClose, bill, initialDate }: BillModalProps) {
-  const { addBill, updateBill, deleteBill, billCategories, addBillCategory, deleteBillCategory } = useAppData()
+  const { addBill, updateBill, deleteBill, billCategories, deleteBillCategory } = useAppData()
   const isEdit = !!bill
 
   const [name, setName] = useState("")
@@ -60,10 +60,6 @@ export function BillModal({ open, onClose, bill, initialDate }: BillModalProps) 
   const [recurrenceEndOccurrences, setRecurrenceEndOccurrences] = useState("")
   const [showCustom, setShowCustom] = useState(false)
 
-  // New category form
-  const [showNewCategory, setShowNewCategory] = useState(false)
-  const [newCatName, setNewCatName] = useState("")
-  const [newCatColor, setNewCatColor] = useState<string>(CATEGORY_COLORS[0])
   const [confirmDeleteCat, setConfirmDeleteCat] = useState<string | null>(null)
 
   useEffect(() => {
@@ -127,7 +123,6 @@ export function BillModal({ open, onClose, bill, initialDate }: BillModalProps) 
       setShowCustom(false)
     }
     setConfirmDelete(false)
-    setShowNewCategory(false)
     setConfirmDeleteCat(null)
   }, [bill, open])
 
@@ -217,15 +212,6 @@ export function BillModal({ open, onClose, bill, initialDate }: BillModalProps) 
     }
   }
 
-  const handleAddCategory = async () => {
-    if (!newCatName.trim()) return
-    await addBillCategory({ name: newCatName.trim(), color: newCatColor, is_default: false })
-    setCategory(newCatName.trim())
-    setNewCatName("")
-    setNewCatColor(CATEGORY_COLORS[0])
-    setShowNewCategory(false)
-  }
-
   const handleDeleteCategory = async (catId: string) => {
     await deleteBillCategory(catId)
     setConfirmDeleteCat(null)
@@ -310,44 +296,8 @@ export function BillModal({ open, onClose, bill, initialDate }: BillModalProps) 
                   )}
                 </div>
               ))}
-              {/* Add new category pill */}
-              {showNewCategory ? (
-                <div className="flex items-center gap-2 border border-border rounded-lg px-3 py-1.5">
-                  <Input
-                    value={newCatName}
-                    onChange={(e) => setNewCatName(e.target.value)}
-                    placeholder="Name"
-                    className="h-7 w-24 text-sm"
-                    autoFocus
-                    onKeyDown={(e) => e.key === "Enter" && handleAddCategory()}
-                  />
-                  <div className="flex gap-1">
-                    {CATEGORY_COLORS.map(color => (
-                      <button
-                        key={color}
-                        type="button"
-                        onClick={() => setNewCatColor(color)}
-                        className={`h-4 w-4 rounded-full flex-shrink-0 ${newCatColor === color ? "ring-2 ring-primary ring-offset-1" : ""}`}
-                        style={{ backgroundColor: color }}
-                      />
-                    ))}
-                  </div>
-                  <Button size="sm" variant="default" className="h-7 text-xs" onClick={handleAddCategory}>
-                    Add
-                  </Button>
-                  <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setShowNewCategory(false)}>
-                    <X className="h-3 w-3" />
-                  </Button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setShowNewCategory(true)}
-                  className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-sm border border-dashed border-border text-muted-foreground hover:border-primary/50 hover:text-foreground transition-colors"
-                >
-                  <Plus className="h-3.5 w-3.5" /> New
-                </button>
-              )}
+              {/* Add new category */}
+              <AddCategory onCreated={(name) => setCategory(name)} />
             </div>
           </div>
 

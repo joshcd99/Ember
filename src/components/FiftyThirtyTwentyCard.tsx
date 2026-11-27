@@ -6,6 +6,7 @@ import { useAppData } from "@/contexts/DataContext"
 import { supabase } from "@/lib/supabase"
 import { formatCurrency, cn } from "@/lib/utils"
 import { BUCKET_COLORS, TARGETS, classificationOf, computePlannedBuckets, type Buckets } from "@/lib/fifty-thirty-twenty"
+import { AddCategory } from "@/components/AddCategory"
 import { ChevronDown, PieChart as PieIcon } from "lucide-react"
 
 /**
@@ -258,6 +259,7 @@ export function FiftyThirtyTwentyCard() {
                   </div>
                 </div>
               ))}
+              <AddCategory />
             </div>
           )}
         </div>

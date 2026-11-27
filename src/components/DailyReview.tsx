@@ -6,7 +6,7 @@ import { useAppData } from "@/contexts/DataContext"
 import { supabase } from "@/lib/supabase"
 import { suggestForTxn, type AccountInfo, type ReviewTxn } from "@/lib/txn-suggest"
 import { normalizeMerchant } from "@/lib/recurring-detector"
-import { CATEGORY_COLORS } from "@/lib/bill-categories"
+import { AddCategory } from "@/components/AddCategory"
 import { formatCurrencyExact, formatDate, cn } from "@/lib/utils"
 import { CalendarCheck, Check, ChevronLeft, ChevronRight, Inbox, Sparkles, Wand2, X } from "lucide-react"
 
@@ -48,11 +48,9 @@ const toISO = (d: Date) => {
  */
 export function DailyReview() {
   const { useMockMode, householdId } = useAuth()
-  const { bills, incomeSources, debts, billCategories, addBillCategory } = useAppData()
+  const { bills, incomeSources, debts, billCategories } = useAppData()
 
   const [view, setView] = useState<"inbox" | "day">("inbox")
-  const [newCatOpen, setNewCatOpen] = useState(false)
-  const [newCatName, setNewCatName] = useState("")
   const [day, setDay] = useState(() => toISO(new Date()))
   const [monthTxns, setMonthTxns] = useState<ReviewTxn[]>([])
   const [accounts, setAccounts] = useState<Map<string, AccountRow>>(new Map())
@@ -274,31 +272,6 @@ export function DailyReview() {
     if (error) console.error("DailyReview: accept-all failed", error)
   }
 
-  const createCategoryAndAssign = async (txn: ReviewTxn) => {
-    const name = newCatName.trim()
-    if (!name) return
-    const existing = billCategories.find(c => c.name.toLowerCase() === name.toLowerCase())
-    if (!existing) {
-      const usedColors = new Set(billCategories.map(c => c.color))
-      const color = CATEGORY_COLORS.find(c => !usedColors.has(c)) ?? CATEGORY_COLORS[0]
-      try {
-        await addBillCategory({ name, color, is_default: false, classification: null })
-      } catch (e) {
-        console.error("DailyReview: category create failed", e)
-        return
-      }
-    }
-    setNewCatOpen(false)
-    setNewCatName("")
-    await assign(txn, {
-      kind: "spending",
-      bill_id: null,
-      income_source_id: null,
-      debt_id: null,
-      category: existing?.name ?? name,
-    })
-  }
-
   const reviewLabel = (r: TxnReview): { label: string; color?: string } => {
     switch (r.kind) {
       case "bill": return { label: bills.find(b => b.id === r.bill_id)?.name ?? "Bill", color: "#5F9EA0" }
@@ -381,7 +354,7 @@ export function DailyReview() {
             {!expanded ? (
               <button
                 type="button"
-                onClick={() => { setExpandedTxn(txn.id); setNewCatOpen(false); setNewCatName("") }}
+                onClick={() => setExpandedTxn(txn.id)}
                 className="px-2.5 py-1 rounded-full text-xs border border-border text-muted-foreground hover:border-primary/50 transition-colors"
               >
                 Categorize…
@@ -478,36 +451,9 @@ export function DailyReview() {
                     </div>
                   )
                 })()}
-                {newCatOpen ? (
-                  <span className="inline-flex items-center gap-1">
-                    <input
-                      autoFocus
-                      value={newCatName}
-                      onChange={e => setNewCatName(e.target.value)}
-                      onKeyDown={e => {
-                        if (e.key === "Enter") createCategoryAndAssign(txn)
-                        if (e.key === "Escape") { setNewCatOpen(false); setNewCatName("") }
-                      }}
-                      placeholder="New category"
-                      className="h-6 w-28 rounded-lg border border-input bg-card px-2 text-[11px] text-foreground"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => createCategoryAndAssign(txn)}
-                      className="px-2 py-1 rounded-full text-[11px] border border-primary/30 bg-primary/15 text-primary hover:bg-primary/25 transition-colors"
-                    >
-                      Add
-                    </button>
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => setNewCatOpen(true)}
-                    className="px-2 py-1 rounded-full text-[11px] border border-dashed border-border text-muted-foreground hover:border-primary/50 transition-colors"
-                  >
-                    + New
-                  </button>
-                )}
+                <AddCategory
+                  onCreated={name => assign(txn, { kind: "spending", bill_id: null, income_source_id: null, debt_id: null, category: name })}
+                />
               </>
             )}
           </div>

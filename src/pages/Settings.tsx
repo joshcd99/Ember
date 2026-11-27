@@ -16,6 +16,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 import { DebtModal } from "@/components/modals/DebtModal"
 import type { SimpleFinAccount, SimpleFinAccountKind } from "@/types/database"
 import { User, Bell, Shield, Trash2, Sun, Moon, Home, Mail, X, Check, Tag, Plus, CalendarDays, Landmark, RefreshCw, ChevronDown, EyeOff } from "lucide-react"
+import { CategoryManager } from "@/components/CategoryManager"
 
 function FoldGroup({ title, count, defaultOpen = false, children }: {
   title: string
@@ -318,6 +319,8 @@ export function Settings() {
           </Button>
         </CardContent>
       </Card>
+
+      <CategoryManager />
 
       {/* Household — hidden in mock mode */}
       {!useMockMode && household && (

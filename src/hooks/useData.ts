@@ -55,6 +55,8 @@ interface DataActions {
   // Bill Categories
   addBillCategory: (category: Omit<BillCategory, "id" | "household_id" | "created_at">) => Promise<void>
   updateBillCategory: (id: string, updates: Partial<BillCategory>) => Promise<void>
+  renameBillCategory: (id: string, oldName: string, newName: string) => Promise<void>
+  renameCategoryGroup: (oldGroup: string, newGroup: string) => Promise<void>
   deleteBillCategory: (id: string) => Promise<void>
   // Household Settings
   updateCustomDebtOrder: (order: string[]) => Promise<void>
@@ -426,6 +428,39 @@ export function useData(): AppData {
     await fetchAll()
   }
 
+  // Category names are referenced as text by bills, transaction reviews,
+  // and merchant rules, so a rename has to cascade through all of them
+  const renameBillCategory = async (id: string, oldName: string, newName: string) => {
+    if (useMockMode) {
+      setState(s => ({ ...s, billCategories: s.billCategories.map(c => c.id === id ? { ...c, name: newName } : c) }))
+      return
+    }
+    const { error } = await supabase.from("bill_categories").update({ name: newName }).eq("id", id)
+    if (error) throw error
+    for (const table of ["bills", "txn_reviews", "merchant_rules"]) {
+      const { error: e } = await supabase.from(table)
+        .update({ category: newName })
+        .eq("household_id", householdId!)
+        .eq("category", oldName)
+      if (e) console.error(`renameBillCategory: ${table} cascade failed`, e)
+    }
+    await fetchAll()
+  }
+
+  // Groups live only on bill_categories rows
+  const renameCategoryGroup = async (oldGroup: string, newGroup: string) => {
+    if (useMockMode) {
+      setState(s => ({ ...s, billCategories: s.billCategories.map(c => c.group_name === oldGroup ? { ...c, group_name: newGroup } : c) }))
+      return
+    }
+    const { error } = await supabase.from("bill_categories")
+      .update({ group_name: newGroup })
+      .eq("household_id", householdId!)
+      .eq("group_name", oldGroup)
+    if (error) throw error
+    await fetchAll()
+  }
+
   const deleteBillCategory = async (id: string) => {
     if (useMockMode) {
       setState(s => ({ ...s, billCategories: s.billCategories.filter(c => c.id !== id) }))
@@ -555,6 +590,8 @@ export function useData(): AppData {
     updatePayoffStrategy,
     addBillCategory,
     updateBillCategory,
+    renameBillCategory,
+    renameCategoryGroup,
     deleteBillCategory,
     addTransaction,
     logCheckin,
