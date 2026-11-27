@@ -24,6 +24,8 @@ interface DayEvent {
   name: string
   amount: number
   color?: string
+  /** Already posted to the bank — shown greyed, not projected again */
+  settled?: boolean
 }
 
 export function Calendar() {
@@ -117,14 +119,14 @@ export function Calendar() {
     // few days early) is inside the current balance — drop it, like the
     // cash-flow register does
     const expected: ExpectedEvent[] = []
-    const pendingAdds: Array<{ key: string; add: () => void }> = []
+    const pendingAdds: Array<{ key: string; add: (settled: boolean) => void }> = []
     for (const bill of bills) {
       const occurrences = getOccurrencesInRange(bill, rangeStart, rangeEnd)
       const catColor = billCategories.find(c => c.name === bill.category)?.color
       for (const date of occurrences) {
         const key = `bill:${bill.id}:${format(date, "yyyy-MM-dd")}`
         expected.push({ key, date, amount: bill.amount, direction: "out" })
-        pendingAdds.push({ key, add: () => addEvent(date, { type: "bill", name: bill.name, amount: bill.amount, color: catColor }) })
+        pendingAdds.push({ key, add: (settled: boolean) => addEvent(date, { type: "bill", name: bill.name, amount: bill.amount, color: catColor, settled }) })
       }
     }
     for (const source of incomeSources) {
@@ -132,12 +134,12 @@ export function Calendar() {
       for (const date of occurrences) {
         const key = `inc:${source.id}:${format(date, "yyyy-MM-dd")}`
         expected.push({ key, date, amount: source.amount, direction: "in" })
-        pendingAdds.push({ key, add: () => addEvent(date, { type: "income", name: source.name, amount: source.amount }) })
+        pendingAdds.push({ key, add: (settled: boolean) => addEvent(date, { type: "income", name: source.name, amount: source.amount, settled }) })
       }
     }
     const bankMatches = reconcileExpected(expected, feed, new Date())
     for (const pa of pendingAdds) {
-      if (!bankMatches.has(pa.key)) pa.add()
+      pa.add(bankMatches.has(pa.key))
     }
 
     // Debt payments (monthly on due_day, stop after projected payoff)
@@ -172,7 +174,7 @@ export function Calendar() {
     const gapEnd = calendarStart
 
     const gapExpected: ExpectedEvent[] = []
-    const gapAdds: Array<{ key: string; add: () => void }> = []
+    const gapAdds: Array<{ key: string; add: (settled: boolean) => void }> = []
     const push = (date: Date, event: DayEvent) => {
       const key = format(date, "yyyy-MM-dd")
       const existing = map.get(key) ?? []
@@ -185,7 +187,7 @@ export function Calendar() {
       for (const date of occurrences) {
         const k = `bill:${bill.id}:${format(date, "yyyy-MM-dd")}`
         gapExpected.push({ key: k, date, amount: bill.amount, direction: "out" })
-        gapAdds.push({ key: k, add: () => push(date, { type: "bill", name: bill.name, amount: bill.amount, color: catColor }) })
+        gapAdds.push({ key: k, add: (settled: boolean) => push(date, { type: "bill", name: bill.name, amount: bill.amount, color: catColor, settled }) })
       }
     }
     for (const source of incomeSources) {
@@ -193,12 +195,12 @@ export function Calendar() {
       for (const date of occurrences) {
         const k = `inc:${source.id}:${format(date, "yyyy-MM-dd")}`
         gapExpected.push({ key: k, date, amount: source.amount, direction: "in" })
-        gapAdds.push({ key: k, add: () => push(date, { type: "income", name: source.name, amount: source.amount }) })
+        gapAdds.push({ key: k, add: (settled: boolean) => push(date, { type: "income", name: source.name, amount: source.amount, settled }) })
       }
     }
     const gapMatches = reconcileExpected(gapExpected, feed, new Date())
     for (const ga of gapAdds) {
-      if (!gapMatches.has(ga.key)) ga.add()
+      ga.add(gapMatches.has(ga.key))
     }
     for (const debt of calendarDebts) {
       const dueDay = debt.due_day
@@ -235,25 +237,38 @@ export function Calendar() {
       ? cashAccounts.filter(a => a.include_in_cash_flow !== false).reduce((sum, a) => sum + a.current_balance, 0)
       : savingsAccount?.current_balance ?? 0
     const today = startOfDay(new Date())
-    const rangeStart = calendarStart <= today ? calendarStart : today
-    const days = eachDayOfInterval({ start: rangeStart, end: calendarEnd })
-    let running = startBalance
 
-    for (const d of days) {
+    // Past days: replay the actual bank feed backward from today's
+    // balance — real transactions, not the schedule
+    const feedNetByDay = new Map<string, number>()
+    for (const t of feed) {
+      const k = t.posted.slice(0, 10)
+      feedNetByDay.set(k, (feedNetByDay.get(k) ?? 0) + t.amount)
+    }
+    map.set(format(today, "yyyy-MM-dd"), startBalance)
+    if (calendarStart < today) {
+      let run = startBalance
+      for (let d = addDays(today, -1); d >= calendarStart; d = addDays(d, -1)) {
+        run -= feedNetByDay.get(format(addDays(d, 1), "yyyy-MM-dd")) ?? 0
+        map.set(format(d, "yyyy-MM-dd"), run)
+      }
+    }
+
+    // Today and future: the current balance plus scheduled events that
+    // haven't already posted
+    let running = startBalance
+    for (const d of eachDayOfInterval({ start: today, end: calendarEnd })) {
       const key = format(d, "yyyy-MM-dd")
-      const events = fullEventsMap.get(key) ?? []
-      for (const event of events) {
-        if (event.type === "income") {
-          running += event.amount
-        } else {
-          running -= event.amount
-        }
+      for (const event of fullEventsMap.get(key) ?? []) {
+        if (event.settled) continue
+        if (event.type === "income") running += event.amount
+        else running -= event.amount
       }
       map.set(key, running)
     }
 
     return map
-  }, [fullEventsMap, calendarStart, calendarEnd, savingsAccount, cashAccounts])
+  }, [fullEventsMap, calendarStart, calendarEnd, savingsAccount, cashAccounts, feed])
 
   if (loading) {
     return <div className="animate-pulse text-muted-foreground py-12 text-center">Loading...</div>
@@ -374,7 +389,7 @@ export function Calendar() {
                     {/* Scrollable events container */}
                     <div className="mt-0.5 space-y-0.5 overflow-y-auto flex-1 min-h-0">
                       {events.map((event, ei) => (
-                        <div key={ei} className="flex items-center gap-1 truncate">
+                        <div key={ei} className={cn("flex items-center gap-1 truncate", event.settled && "opacity-40")}>
                           <span className={cn(
                             "h-1.5 w-1.5 rounded-full flex-shrink-0",
                             event.type === "income" ? "bg-success" : event.type === "debt" ? "bg-warning" : "",
@@ -441,7 +456,7 @@ export function Calendar() {
                     "text-sm font-medium",
                     event.type === "income" ? "text-success" : "text-destructive"
                   )}>
-                    {event.type === "income" ? "+" : "-"}{formatCurrency(event.amount)}
+                    {event.type === "income" ? "+" : "-"}{formatCurrency(event.amount)}{event.settled ? " ✓" : ""}
                   </span>
                 </div>
               ))}

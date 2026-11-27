@@ -26,6 +26,9 @@ export interface ReconcileMatch {
   description: string
 }
 
+/** Moves between the user's own accounts — never a paycheck or a bill */
+const INTERNAL_PATTERN = /transfer|xfer|roundup|miscellaneous (credit|debit)|^to\s|spare change/i
+
 const WINDOW_DAYS = 7
 /** Amount tolerance: paychecks and bills drift a little between cycles */
 const tolerance = (expected: number) => Math.max(expected * 0.2, 5)
@@ -51,6 +54,7 @@ export function reconcileExpected(
     let bestScore = Infinity
     for (const t of feed) {
       if (consumed.has(t)) continue
+      if (INTERNAL_PATTERN.test(t.description)) continue
       if (ev.direction === "in" ? t.amount <= 0 : t.amount >= 0) continue
       const posted = new Date(t.posted + "T00:00")
       if (posted > todayEnd) continue
