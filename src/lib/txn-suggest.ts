@@ -46,7 +46,11 @@ const amountExact = (actual: number, expected: number) =>
  * the amount appended, so each steady charge learns its own rule —
  * mirroring the recurring scanner's per-amount buckets.
  */
-const BARE_PROCESSORS = new Set(["paypal", "venmo", "cash app", "cashapp", "zelle", "apple cash", "square", "sq"])
+const BARE_PROCESSORS = new Set([
+  "paypal", "venmo", "cash app", "cashapp", "zelle", "apple cash", "square", "sq",
+  // Issuers with several cards behind one ACH descriptor
+  "capital one", "capital one autopay", "synchrony", "comenity", "best buy", "citi", "chase",
+])
 
 export function ruleKeyForTxn(description: string, amount: number): string {
   const key = normalizeMerchant(description)
@@ -92,6 +96,12 @@ export function suggestForTxn(
   )
   if (twin && !isLiability && !(accounts.get(twin.account_id)?.kind === "credit_card" || accounts.get(twin.account_id)?.kind === "loan")) {
     return { kind: "transfer", label: "Transfer between accounts" }
+  }
+
+  // Interest and finance charges on a card only grow the balance the
+  // sync already tracks; the cash leaves later via a payment. Skip them.
+  if (isLiability && /interest charge|finance charge|\binterest\b/i.test(txn.description)) {
+    return { kind: "ignore", label: "Interest charge — already in the balance" }
   }
 
   // A payment-shaped transaction on a liability account: when the cash

@@ -136,11 +136,8 @@ export function DailyReview() {
   }
 
   const suggestionFor = (txn: ReviewTxn): { label: string; review: Omit<TxnReview, "sf_txn_id" | "auto"> } | null => {
-    const fromRule = ruleSuggestionFor(txn)
-    if (fromRule) return fromRule
     const s = suggestForTxn(txn, monthTxns, accounts, bills, incomeSources, debts)
-    if (!s) return null
-    return {
+    const heuristic = s ? {
       label: s.label,
       review: {
         kind: s.kind,
@@ -149,7 +146,14 @@ export function DailyReview() {
         debt_id: s.kind === "debt" ? s.refId ?? null : null,
         category: null,
       },
+    } : null
+    // Structural detections — transfers, debt payments, payment mirrors —
+    // outrank learned rules: a spending rule for "best buy" must never
+    // claim the ACH payment to the Best Buy card
+    if (heuristic && (heuristic.review.kind === "debt" || heuristic.review.kind === "transfer" || heuristic.review.kind === "ignore")) {
+      return heuristic
     }
+    return ruleSuggestionFor(txn) ?? heuristic
   }
 
   // Loan accounts' ledgers (interest accrual, fees, the servicer's own
