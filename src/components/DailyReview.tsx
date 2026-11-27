@@ -140,19 +140,26 @@ export function DailyReview() {
       })
   }, [loading, useMockMode, householdId, monthTxns, rules, reviews])
 
+  // Loan accounts' ledgers (interest accrual, fees, the servicer's own
+  // bookkeeping) aren't reviewable spending — payments to them are
+  // already reviewed on the cash-account side
+  const reviewable = (t: ReviewTxn) => accounts.get(t.account_id)?.kind !== "loan"
+
   const dayTxns = useMemo(
     () => monthTxns
-      .filter(t => t.posted === day)
+      .filter(t => t.posted === day && reviewable(t))
       .sort((a, b) => Math.abs(b.amount) - Math.abs(a.amount)),
-    [monthTxns, day]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [monthTxns, day, accounts]
   )
 
   // Oldest first: work through the backlog in order
   const inboxTxns = useMemo(
     () => monthTxns
-      .filter(t => !reviews.has(t.id))
+      .filter(t => !reviews.has(t.id) && reviewable(t))
       .sort((a, b) => a.posted.localeCompare(b.posted) || Math.abs(b.amount) - Math.abs(a.amount)),
-    [monthTxns, reviews]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [monthTxns, reviews, accounts]
   )
 
   const reviewedToday = dayTxns.filter(t => reviews.has(t.id)).length
