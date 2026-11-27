@@ -10,6 +10,7 @@ import {
   Settings,
   Sparkles,
   History,
+  Target,
   LogOut,
   Menu,
   X,
@@ -30,6 +31,7 @@ const navItems = [
   { to: "/bills", icon: Receipt, label: "Expenses" },
   { to: "/transactions", icon: History, label: "Transactions" },
   { to: "/scenarios", icon: SlidersHorizontal, label: "Scenarios" },
+  { to: "/balance", icon: Target, label: "50/30/20" },
   { to: "/review", icon: Sparkles, label: "Year in Review" },
   { to: "/settings", icon: Settings, label: "Settings" },
 ]

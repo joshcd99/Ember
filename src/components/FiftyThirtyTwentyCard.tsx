@@ -4,29 +4,9 @@ import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from "recharts"
 import { useAuth } from "@/contexts/AuthContext"
 import { useAppData } from "@/contexts/DataContext"
 import { supabase } from "@/lib/supabase"
-import { getMonthlyIncome } from "@/lib/mock-data"
-import { recurrenceToMonthlyMultiplier } from "@/lib/recurrence"
-import { isInDeferment } from "@/lib/payoff-engine"
 import { formatCurrency, cn } from "@/lib/utils"
+import { BUCKET_COLORS, TARGETS, classificationOf, computePlannedBuckets, type Buckets } from "@/lib/fifty-thirty-twenty"
 import { ChevronDown, PieChart as PieIcon } from "lucide-react"
-
-const BUCKET_COLORS = {
-  needs: "#5F9EA0",
-  wants: "#D4A844",
-  savingsDebt: "#6AAF7D",
-  unclassified: "#b5a68c",
-  leftover: "#e7e5e4",
-}
-
-const TARGETS = { needs: 50, wants: 30, savingsDebt: 20 }
-
-interface Buckets {
-  income: number
-  needs: number
-  wants: number
-  savingsDebt: number
-  unclassified: number
-}
 
 /**
  * The 50/30/20 rule, drawn against reality: needs ≤ 50% of income,
@@ -40,35 +20,10 @@ export function FiftyThirtyTwentyCard() {
   const [mode, setMode] = useState<"planned" | "actual">("planned")
   const [sorterOpen, setSorterOpen] = useState(false)
 
-  const classOf = (categoryName: string | null | undefined): "need" | "want" | null => {
-    if (!categoryName) return null
-    return billCategories.find(c => c.name === categoryName)?.classification ?? null
-  }
-
-  const planned: Buckets = useMemo(() => {
-    const income = getMonthlyIncome(incomeSources)
-    let needs = 0, wants = 0, unclassified = 0
-    for (const bill of bills) {
-      const monthly = bill.amount * recurrenceToMonthlyMultiplier(bill)
-      const cls = classOf(bill.category)
-      if (cls === "need") needs += monthly
-      else if (cls === "want") wants += monthly
-      else unclassified += monthly
-    }
-    let savingsDebt = 0
-    for (const d of debts) {
-      if (isInDeferment(d)) continue
-      // 50/30/20 convention: required minimums are needs; anything above
-      // the minimum counts toward the 20%
-      const paying = d.actual_payment ?? d.minimum_payment
-      needs += Math.min(paying, d.minimum_payment)
-      savingsDebt += Math.max(0, paying - d.minimum_payment)
-    }
-    if (householdSettings?.extra_payment_type === "fixed") {
-      savingsDebt += householdSettings.extra_payment_amount ?? 0
-    }
-    return { income, needs, wants, savingsDebt, unclassified }
-  }, [bills, incomeSources, debts, billCategories, householdSettings])
+  const planned: Buckets = useMemo(
+    () => computePlannedBuckets(bills, incomeSources, debts, billCategories, householdSettings),
+    [bills, incomeSources, debts, billCategories, householdSettings]
+  )
 
   // Actual month-to-date, from reviewed bank transactions
   const [actual, setActual] = useState<Buckets | null>(null)
@@ -104,7 +59,7 @@ export function FiftyThirtyTwentyCard() {
           const categoryName = r.kind === "bill"
             ? bills.find(bl => bl.id === r.bill_id)?.category
             : r.category
-          const cls = classOf(categoryName)
+          const cls = classificationOf(categoryName, billCategories)
           if (cls === "need") b.needs += amt
           else if (cls === "want") b.wants += amt
           else b.unclassified += amt
