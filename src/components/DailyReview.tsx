@@ -406,19 +406,29 @@ export function DailyReview() {
                   <option value="">Link to planned…</option>
                   {bills.length > 0 && (
                     <optgroup label="Expenses">
-                      {bills.map(b => <option key={b.id} value={`bill|${b.id}`}>{b.name}</option>)}
+                      {bills.map(b => (
+                        <option key={b.id} value={`bill|${b.id}`}>
+                          {b.name} — {formatCurrencyExact(b.amount)}
+                        </option>
+                      ))}
                     </optgroup>
                   )}
                   {debts.length > 0 && (
                     <optgroup label="Debt payments">
                       {[...debts].sort((a, b) => a.name.localeCompare(b.name)).map(d => (
-                        <option key={d.id} value={`debt|${d.id}`}>{d.name}</option>
+                        <option key={d.id} value={`debt|${d.id}`}>
+                          {d.name} — {formatCurrencyExact(d.actual_payment ?? d.minimum_payment)}/mo
+                        </option>
                       ))}
                     </optgroup>
                   )}
                   {incomeSources.length > 0 && (
                     <optgroup label="Income">
-                      {incomeSources.map(s => <option key={s.id} value={`income|${s.id}`}>{s.name}</option>)}
+                      {incomeSources.map(s => (
+                        <option key={s.id} value={`income|${s.id}`}>
+                          {s.name} — {formatCurrencyExact(s.amount)}
+                        </option>
+                      ))}
                     </optgroup>
                   )}
                 </select>
