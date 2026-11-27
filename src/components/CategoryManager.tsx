@@ -16,7 +16,7 @@ const UNGROUPED = "No group"
  * merchant rules in the data layer.
  */
 export function CategoryManager() {
-  const { billCategories, addBillCategory, updateBillCategory, renameBillCategory, renameCategoryGroup } = useAppData()
+  const { billCategories, groupBudgets, addBillCategory, updateBillCategory, renameBillCategory, renameCategoryGroup, setGroupBudget } = useAppData()
 
   const [renamingGroup, setRenamingGroup] = useState<string | null>(null)
   const [renamingCat, setRenamingCat] = useState<string | null>(null)
@@ -154,6 +154,28 @@ export function CategoryManager() {
                 </>
               )}
               <div className="flex-1 border-t border-border" />
+              {group !== UNGROUPED && (() => {
+                const gb = groupBudgets.find(g => g.group_name === group)?.weekly_budget ?? null
+                return (
+                  <div className="relative w-24" title="Weekly budget for the whole group — governs the group; subcategory budgets are breakdown only">
+                    <span className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground text-[11px]">$</span>
+                    <input
+                      type="number"
+                      key={`${group}-${gb ?? ""}`}
+                      defaultValue={gb ?? ""}
+                      placeholder="group /wk"
+                      onBlur={e => {
+                        const v = Number(e.target.value)
+                        const next = v > 0 ? v : null
+                        if (next !== gb) {
+                          setGroupBudget(group, next).catch(err => console.error("CategoryManager: group budget", err))
+                        }
+                      }}
+                      className="h-6 w-full rounded-lg border border-input bg-card pl-5 pr-1 text-[11px] text-foreground"
+                    />
+                  </div>
+                )
+              })()}
               {addingSubTo === group ? (
                 inlineInput(() => commitAddSub(group), "New subcategory")
               ) : (

@@ -17,13 +17,13 @@ import { ChevronDown, PieChart as PieIcon } from "lucide-react"
  */
 export function FiftyThirtyTwentyCard() {
   const { useMockMode, householdId } = useAuth()
-  const { bills, incomeSources, debts, billCategories, householdSettings, updateBillCategory } = useAppData()
+  const { bills, incomeSources, debts, billCategories, groupBudgets, householdSettings, updateBillCategory } = useAppData()
   const [mode, setMode] = useState<"planned" | "actual">("planned")
   const [sorterOpen, setSorterOpen] = useState(false)
 
   const planned: Buckets = useMemo(
-    () => computePlannedBuckets(bills, incomeSources, debts, billCategories, householdSettings),
-    [bills, incomeSources, debts, billCategories, householdSettings]
+    () => computePlannedBuckets(bills, incomeSources, debts, billCategories, householdSettings, { groupBudgets }),
+    [bills, incomeSources, debts, billCategories, groupBudgets, householdSettings]
   )
 
   // Actual month-to-date, from reviewed bank transactions

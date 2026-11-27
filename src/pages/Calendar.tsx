@@ -30,7 +30,7 @@ interface DayEvent {
 }
 
 export function Calendar() {
-  const { bills, billCategories, incomeSources, debts, savingsAccount, cashAccounts, householdSettings, loading } = useAppData()
+  const { bills, billCategories, groupBudgets, incomeSources, debts, savingsAccount, cashAccounts, householdSettings, loading } = useAppData()
   const [currentMonth, setCurrentMonth] = useState(new Date())
   const [selectedDay, setSelectedDay] = useState<Date | null>(null)
   const [quickAddDate, setQuickAddDate] = useState("")
@@ -258,7 +258,7 @@ export function Calendar() {
     // Today and future: the current balance plus scheduled events that
     // haven't already posted, with budgeted variable spending (groceries
     // etc.) dripped in daily
-    const dailyBudget = totalWeeklyBudget(billCategories) / 7
+    const dailyBudget = totalWeeklyBudget(billCategories, groupBudgets) / 7
     let running = startBalance
     for (const d of eachDayOfInterval({ start: today, end: calendarEnd })) {
       const key = format(d, "yyyy-MM-dd")
@@ -274,7 +274,7 @@ export function Calendar() {
     }
 
     return map
-  }, [fullEventsMap, calendarStart, calendarEnd, savingsAccount, cashAccounts, feed, billCategories])
+  }, [fullEventsMap, calendarStart, calendarEnd, savingsAccount, cashAccounts, feed, billCategories, groupBudgets])
 
   if (loading) {
     return <div className="animate-pulse text-muted-foreground py-12 text-center">Loading...</div>

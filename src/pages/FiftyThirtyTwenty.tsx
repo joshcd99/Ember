@@ -35,7 +35,7 @@ interface DebtChoice {
 }
 
 export function FiftyThirtyTwenty() {
-  const { bills, incomeSources, debts, billCategories, householdSettings, loading } = useAppData()
+  const { bills, incomeSources, debts, billCategories, groupBudgets, householdSettings, loading } = useAppData()
 
   const [eliminated, setEliminated] = useState<Set<string>>(new Set())
   const [freedToSavings, setFreedToSavings] = useState(true)
@@ -86,8 +86,8 @@ export function FiftyThirtyTwenty() {
   }, [debts, payoffMonthFor])
 
   const current: Buckets = useMemo(
-    () => computePlannedBuckets(bills, incomeSources, debts, billCategories, householdSettings),
-    [bills, incomeSources, debts, billCategories, householdSettings]
+    () => computePlannedBuckets(bills, incomeSources, debts, billCategories, householdSettings, { groupBudgets }),
+    [bills, incomeSources, debts, billCategories, groupBudgets, householdSettings]
   )
 
   const scenario: Buckets = useMemo(() => {
@@ -99,8 +99,9 @@ export function FiftyThirtyTwenty() {
       excludeDebtIds,
       freedToSavings,
       incomeDelta: Number(incomeDelta) || 0,
+      groupBudgets,
     })
-  }, [bills, incomeSources, debts, billCategories, householdSettings, choices, eliminated, freedToSavings, incomeDelta])
+  }, [bills, incomeSources, debts, billCategories, groupBudgets, householdSettings, choices, eliminated, freedToSavings, incomeDelta])
 
   const hasScenario = eliminated.size > 0 || (Number(incomeDelta) || 0) !== 0
 
@@ -129,11 +130,12 @@ export function FiftyThirtyTwenty() {
       const buckets = computePlannedBuckets(bills, incomeSources, debts, billCategories, householdSettings, {
         excludeDebtIds: new Set(done),
         freedToSavings: true,
+        groupBudgets,
       })
       out.push({ month, names: byMonth.get(month)!, buckets, hits: meetsTargets(buckets) })
     }
     return out
-  }, [projection, debts, bills, incomeSources, billCategories, householdSettings])
+  }, [projection, debts, bills, incomeSources, billCategories, groupBudgets, householdSettings])
 
   const firstHit = milestones.find(m => m.hits)
   const alreadyThere = meetsTargets(current)

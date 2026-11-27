@@ -58,7 +58,7 @@ const toISO = (d: Date) => {
  */
 export function DailyReview() {
   const { useMockMode, householdId } = useAuth()
-  const { bills, incomeSources, debts, billCategories } = useAppData()
+  const { bills, incomeSources, debts, billCategories, groupBudgets } = useAppData()
 
   const [view, setView] = useState<"inbox" | "day">("inbox")
   const [day, setDay] = useState(() => toISO(new Date()))
@@ -819,6 +819,25 @@ export function DailyReview() {
         {spendingByCategory.length > 0 && (
           <div className="pt-3 border-t border-border">
             <p className="text-xs font-medium text-muted-foreground mb-2">Spending so far this month</p>
+            {groupBudgets.length > 0 && (
+              <div className="flex flex-wrap gap-2 mb-2">
+                {groupBudgets.map(gb => {
+                  const members = billCategories.filter(c => c.group_name === gb.group_name).map(c => c.name)
+                  const weekTotal = members.reduce((sum, name) => sum + (weekSpending.get(name) ?? 0), 0)
+                  const monthTotal = members.reduce((sum, name) => sum + (spendingByCategory.find(([n]) => n === name)?.[1] ?? 0), 0)
+                  const over = weekTotal > gb.weekly_budget
+                  return (
+                    <span key={gb.group_name} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border border-border bg-card font-medium">
+                      {gb.group_name}
+                      <span className="font-semibold">{formatCurrencyExact(monthTotal)}</span>
+                      <span className={over ? "text-destructive font-semibold" : "text-muted-foreground"}>
+                        · wk {formatCurrencyExact(weekTotal)}/{formatCurrencyExact(gb.weekly_budget)}
+                      </span>
+                    </span>
+                  )
+                })}
+              </div>
+            )}
             <div className="flex flex-wrap gap-2">
               {spendingByCategory.map(([name, total]) => {
                 const cat = billCategories.find(c => c.name === name)

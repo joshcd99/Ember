@@ -1,4 +1,4 @@
-import type { Bill, BillCategory, Debt, HouseholdSettings, IncomeSource } from "@/types/database"
+import type { Bill, BillCategory, CategoryGroupBudget, Debt, HouseholdSettings, IncomeSource } from "@/types/database"
 import { getMonthlyIncome } from "@/lib/mock-data"
 import { recurrenceToMonthlyMultiplier } from "@/lib/recurrence"
 import { isInDeferment } from "@/lib/payoff-engine"
@@ -37,6 +37,8 @@ export interface PlannedOptions {
   freedToSavings?: boolean
   /** Monthly income adjustment (what-if raise / cut) */
   incomeDelta?: number
+  /** Group-level weekly budgets (govern their groups) */
+  groupBudgets?: CategoryGroupBudget[]
 }
 
 /**
@@ -75,8 +77,22 @@ export function computePlannedBuckets(
   }
 
   // Budgeted variable spending (groceries, gas…) counts like bills do,
-  // weekly budgets normalized to monthly
+  // weekly budgets normalized to monthly. Group budgets govern their
+  // groups and classify by their subcategories' majority.
+  const groupBudgets = opts.groupBudgets ?? []
+  const governed = new Set(groupBudgets.map(g => g.group_name))
+  for (const g of groupBudgets) {
+    const monthly = Math.max(0, g.weekly_budget) * WEEKS_PER_MONTH
+    if (monthly <= 0) continue
+    const subs = categories.filter(c => c.group_name === g.group_name)
+    const needCount = subs.filter(c => c.classification === "need").length
+    const wantCount = subs.filter(c => c.classification === "want").length
+    if (needCount > wantCount) needs += monthly
+    else if (wantCount > needCount) wants += monthly
+    else unclassified += monthly
+  }
   for (const c of categories) {
+    if (c.group_name && governed.has(c.group_name)) continue
     const budget = Math.max(0, c.weekly_budget ?? 0) * WEEKS_PER_MONTH
     if (budget <= 0) continue
     if (c.classification === "need") needs += budget
@@ -93,9 +109,19 @@ export function computePlannedBuckets(
 
 export const WEEKS_PER_MONTH = 52 / 12
 
-/** Sum of all per-category weekly spending budgets */
-export function totalWeeklyBudget(categories: BillCategory[]): number {
-  return categories.reduce((sum, c) => sum + Math.max(0, c.weekly_budget ?? 0), 0)
+/**
+ * Sum of weekly spending budgets. A group budget governs its whole
+ * group — subcategory budgets under a budgeted group are breakdown
+ * detail, not additive.
+ */
+export function totalWeeklyBudget(categories: BillCategory[], groupBudgets: CategoryGroupBudget[] = []): number {
+  const governed = new Set(groupBudgets.map(g => g.group_name))
+  let total = groupBudgets.reduce((sum, g) => sum + Math.max(0, g.weekly_budget), 0)
+  for (const c of categories) {
+    if (c.group_name && governed.has(c.group_name)) continue
+    total += Math.max(0, c.weekly_budget ?? 0)
+  }
+  return total
 }
 
 export const pctOf = (b: Buckets, v: number) => b.income > 0 ? (v / b.income) * 100 : 0

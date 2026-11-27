@@ -119,8 +119,9 @@ export function Scenarios() {
   const debouncedIncomeText = useDebounce(incomeText, 300)
 
   useEffect(() => {
-    // No caps: the typed value governs; the slider just pins at its ends
-    setIncomeSlider(Number(debouncedIncomeText) || 0)
+    // No caps: the typed value governs; the slider just pins at its ends.
+    // The field is ANNUAL; all internal math stays monthly.
+    setIncomeSlider((Number(debouncedIncomeText) || 0) / 12)
   }, [debouncedIncomeText])
 
   // --- State: Income split (% of income change allocated to debt) ---
@@ -484,23 +485,23 @@ export function Scenarios() {
 
             {/* 2. Income change */}
             <div className={cn(hasDebts && "border-t border-border pt-4", "pb-4")}>
-              <label className="text-sm font-medium">Monthly income change</label>
+              <label className="text-sm font-medium">Annual income change</label>
               <p className="text-xs text-muted-foreground mb-2">
-                Per month, take-home. Type any amount — the slider is just a shortcut.
+                Per year, take-home. Type any amount — the slider is just a shortcut.
                 {incomeSlider !== 0 && (
-                  <span className="text-foreground font-medium"> ≈ {formatCurrency(incomeSlider * 12)}/year</span>
+                  <span className="text-foreground font-medium"> ≈ {formatCurrency(incomeSlider)}/month</span>
                 )}
               </p>
               <div className="flex items-center gap-3">
                 <input
                   type="range"
-                  min={-2000}
-                  max={5000}
-                  step={50}
-                  value={incomeSlider}
+                  min={-24000}
+                  max={60000}
+                  step={500}
+                  value={Math.round(incomeSlider * 12)}
                   onChange={e => {
                     const v = Number(e.target.value)
-                    setIncomeSlider(v)
+                    setIncomeSlider(v / 12)
                     setIncomeText(String(v))
                   }}
                   className="flex-1"

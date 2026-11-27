@@ -20,7 +20,7 @@ interface RegisterRow {
 }
 
 export function CashFlowRegister() {
-  const { bills, incomeSources, debts, transactions, savingsAccount, cashAccounts, billCategories } = useAppData()
+  const { bills, incomeSources, debts, transactions, savingsAccount, cashAccounts, billCategories, groupBudgets } = useAppData()
   const [expanded, setExpanded] = useState(false)
 
   const feed = useBankFeed()
@@ -138,7 +138,7 @@ export function CashFlowRegister() {
 
     // Budgeted variable spending for the rest of the month (groceries
     // etc.), prorated by days remaining
-    const dailyBudget = totalWeeklyBudget(billCategories) / 7
+    const dailyBudget = totalWeeklyBudget(billCategories, groupBudgets) / 7
     if (dailyBudget > 0) {
       const daysInMonth = endOfMonth(now).getDate()
       const daysLeft = Math.max(0, daysInMonth - now.getDate())
@@ -165,7 +165,7 @@ export function CashFlowRegister() {
     })
 
     return { rows: result, matched }
-  }, [bills, incomeSources, debts, transactions, cashAnchor, feed, billCategories])
+  }, [bills, incomeSources, debts, transactions, cashAnchor, feed, billCategories, groupBudgets])
 
   return (
     <Card>

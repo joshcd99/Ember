@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { useAuth } from "@/contexts/AuthContext"
 import { supabase } from "@/lib/supabase"
-import type { Debt, DebtPromo, PromoType, IncomeSource, Bill, Transaction, Checkin, SavingsAccount, CashAccountKind, BillCategory, HouseholdSettings, ExtraPaymentType } from "@/types/database"
+import type { Debt, DebtPromo, PromoType, IncomeSource, Bill, Transaction, Checkin, SavingsAccount, CashAccountKind, BillCategory, CategoryGroupBudget, HouseholdSettings, ExtraPaymentType } from "@/types/database"
 
 export interface DebtPromoInput {
   id?: string
@@ -28,6 +28,7 @@ interface DataState {
   incomeSources: IncomeSource[]
   bills: Bill[]
   billCategories: BillCategory[]
+  groupBudgets: CategoryGroupBudget[]
   transactions: Transaction[]
   checkins: Checkin[]
   householdSettings: HouseholdSettings | null
@@ -57,6 +58,7 @@ interface DataActions {
   updateBillCategory: (id: string, updates: Partial<BillCategory>) => Promise<void>
   renameBillCategory: (id: string, oldName: string, newName: string) => Promise<void>
   renameCategoryGroup: (oldGroup: string, newGroup: string) => Promise<void>
+  setGroupBudget: (groupName: string, weekly: number | null) => Promise<void>
   deleteBillCategory: (id: string) => Promise<void>
   // Household Settings
   updateCustomDebtOrder: (order: string[]) => Promise<void>
@@ -83,6 +85,7 @@ export function useData(): AppData {
     incomeSources: [],
     bills: [],
     billCategories: [],
+    groupBudgets: [],
     householdSettings: null,
     transactions: [],
     checkins: [],
@@ -98,6 +101,7 @@ export function useData(): AppData {
         incomeSources: mockIncomeSources,
         bills: mockBills,
         billCategories: mockBillCategories,
+        groupBudgets: [],
         householdSettings: { id: "mock-settings", household_id: "mock-household", custom_debt_order: [], balance_upper_threshold: 10000, balance_lower_threshold: 2000, created_at: "", updated_at: "" },
         transactions: mockTransactions,
         checkins: mockCheckins,
@@ -116,11 +120,12 @@ export function useData(): AppData {
     // Only show loading spinner on initial load, not background refetches
     setState(s => s.loading ? s : ({ ...s, loading: s.debts.length === 0 && s.incomeSources.length === 0 && s.bills.length === 0 }))
 
-    const [debtsRes, incomeRes, billsRes, categoriesRes, settingsRes, txRes, checkinsRes, savingsRes] = await Promise.all([
+    const [debtsRes, incomeRes, billsRes, categoriesRes, groupBudgetsRes, settingsRes, txRes, checkinsRes, savingsRes] = await Promise.all([
       supabase.from("debts").select("*, promos:debt_promos(*)").order("created_at", { ascending: true }),
       supabase.from("income_sources").select("*").order("name"),
       supabase.from("bills").select("*").order("next_due_date"),
       supabase.from("bill_categories").select("*").order("name"),
+      supabase.from("category_group_budgets").select("*").order("group_name"),
       supabase.from("household_settings").select("*").eq("household_id", householdId).maybeSingle(),
       supabase.from("transactions").select("*").order("date", { ascending: false }).limit(100),
       supabase.from("checkins").select("*").order("date", { ascending: false }).limit(60),
@@ -160,6 +165,7 @@ export function useData(): AppData {
       incomeSources: (incomeRes.data as IncomeSource[]) ?? [],
       bills: (billsRes.data as Bill[]) ?? [],
       billCategories,
+      groupBudgets: (groupBudgetsRes.data as CategoryGroupBudget[]) ?? [],
       householdSettings: (settingsRes.data as HouseholdSettings) ?? null,
       transactions: (txRes.data as Transaction[]) ?? [],
       checkins: (checkinsRes.data as Checkin[]) ?? [],
@@ -447,6 +453,21 @@ export function useData(): AppData {
     await fetchAll()
   }
 
+  // Weekly budget for a whole group; null clears it
+  const setGroupBudget = async (groupName: string, weekly: number | null) => {
+    if (useMockMode) return
+    if (weekly == null) {
+      const { error } = await supabase.from("category_group_budgets")
+        .delete().eq("household_id", householdId!).eq("group_name", groupName)
+      if (error) throw error
+    } else {
+      const { error } = await supabase.from("category_group_budgets")
+        .upsert({ household_id: householdId!, group_name: groupName, weekly_budget: weekly }, { onConflict: "household_id,group_name" })
+      if (error) throw error
+    }
+    await fetchAll()
+  }
+
   // Groups live only on bill_categories rows
   const renameCategoryGroup = async (oldGroup: string, newGroup: string) => {
     if (useMockMode) {
@@ -458,6 +479,11 @@ export function useData(): AppData {
       .eq("household_id", householdId!)
       .eq("group_name", oldGroup)
     if (error) throw error
+    const { error: budgetErr } = await supabase.from("category_group_budgets")
+      .update({ group_name: newGroup })
+      .eq("household_id", householdId!)
+      .eq("group_name", oldGroup)
+    if (budgetErr) console.error("renameCategoryGroup: budget cascade failed", budgetErr)
     await fetchAll()
   }
 
@@ -592,6 +618,7 @@ export function useData(): AppData {
     updateBillCategory,
     renameBillCategory,
     renameCategoryGroup,
+    setGroupBudget,
     deleteBillCategory,
     addTransaction,
     logCheckin,

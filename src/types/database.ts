@@ -108,6 +108,16 @@ export interface BillCategory {
   weekly_budget?: number | null
 }
 
+// Weekly budget for a whole category group (e.g. "Food"); governs the
+// group when set — subcategory budgets under it are breakdown only
+export interface CategoryGroupBudget {
+  id: string
+  household_id: string
+  group_name: string
+  weekly_budget: number
+  created_at: string
+}
+
 // Learned review rule: this merchant always gets this treatment
 export interface MerchantRule {
   id: string
