@@ -44,18 +44,25 @@ export function FiftyThirtyTwentyCard() {
           .limit(2000),
         supabase
           .from("txn_reviews")
-          .select("sf_txn_id, kind, bill_id, category")
+          .select("sf_txn_id, kind, bill_id, debt_id, category")
           .eq("household_id", householdId)
           .limit(5000),
       ])
       if (cancelled) return
       const amounts = new Map((txnRes.data ?? []).map(t => [t.id, Math.abs(Number(t.amount))]))
       const b: Buckets = { income: 0, needs: 0, wants: 0, savingsDebt: 0, unclassified: 0 }
+      // Strict 50/30/20: the required minimum of a debt payment is a need;
+      // only what's paid above the minimum earns the 20% bucket
+      const paidPerDebt = new Map<string, number>()
+      let unlinkedDebtPaid = 0
       for (const r of revRes.data ?? []) {
         const amt = amounts.get(r.sf_txn_id)
         if (!amt) continue // not in this month
         if (r.kind === "income") b.income += amt
-        else if (r.kind === "debt") b.savingsDebt += amt
+        else if (r.kind === "debt") {
+          if (r.debt_id) paidPerDebt.set(r.debt_id, (paidPerDebt.get(r.debt_id) ?? 0) + amt)
+          else unlinkedDebtPaid += amt
+        }
         else if (r.kind === "spending" || r.kind === "bill") {
           const categoryName = r.kind === "bill"
             ? bills.find(bl => bl.id === r.bill_id)?.category
@@ -66,10 +73,19 @@ export function FiftyThirtyTwentyCard() {
           else b.unclassified += amt
         }
       }
+      for (const [debtId, paid] of paidPerDebt) {
+        const minimum = debts.find(d => d.id === debtId)?.minimum_payment ?? paid
+        const minPart = Math.min(paid, minimum)
+        b.needs += minPart
+        b.savingsDebt += paid - minPart
+      }
+      // A payment not linked to a tracked debt: assume it's a required
+      // minimum (the conservative reading)
+      b.needs += unlinkedDebtPaid
       setActual(b)
     })()
     return () => { cancelled = true }
-  }, [useMockMode, householdId, mode, bills, billCategories])
+  }, [useMockMode, householdId, mode, bills, debts, billCategories])
 
   if (useMockMode) return null
 
