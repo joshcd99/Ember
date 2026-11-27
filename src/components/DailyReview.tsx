@@ -59,6 +59,7 @@ export function DailyReview() {
   const [loading, setLoading] = useState(true)
   const [expandedTxn, setExpandedTxn] = useState<string | null>(null)
   const [noteEditFor, setNoteEditFor] = useState<string | null>(null)
+  const [pendingNotes, setPendingNotes] = useState<Map<string, string>>(new Map())
   const [noteDraft, setNoteDraft] = useState("")
 
   const monthKey = day.slice(0, 7)
@@ -188,7 +189,14 @@ export function DailyReview() {
   }, [monthTxns, reviews])
 
   const assign = async (txn: ReviewTxn, review: Omit<TxnReview, "sf_txn_id" | "auto">) => {
-    const row: TxnReview = { sf_txn_id: txn.id, auto: false, ...review }
+    const note = pendingNotes.get(txn.id)?.trim() || null
+    const row: TxnReview = { sf_txn_id: txn.id, auto: false, ...review, note }
+    setPendingNotes(m => {
+      if (!m.has(txn.id)) return m
+      const next = new Map(m)
+      next.delete(txn.id)
+      return next
+    })
     setReviews(prev => new Map(prev).set(txn.id, row))
     setExpandedTxn(null)
     const { error } = await supabase
@@ -260,7 +268,7 @@ export function DailyReview() {
     for (const txn of inboxTxns) {
       const s = suggestionFor(txn)
       if (!s) continue
-      rows.push({ sf_txn_id: txn.id, auto: false, ...s.review })
+      rows.push({ sf_txn_id: txn.id, auto: false, ...s.review, note: pendingNotes.get(txn.id)?.trim() || null })
     }
     if (rows.length === 0) return
     setReviews(prev => {
@@ -392,6 +400,31 @@ export function DailyReview() {
                 className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-primary/15 text-primary border border-primary/30 hover:bg-primary/25 transition-colors"
               >
                 <Sparkles className="h-3 w-3" /> {suggestion.label}
+              </button>
+            )}
+            {pendingNotes.has(txn.id) ? (
+              <input
+                autoFocus
+                value={pendingNotes.get(txn.id) ?? ""}
+                onChange={e => setPendingNotes(m => new Map(m).set(txn.id, e.target.value))}
+                onKeyDown={e => {
+                  if (e.key === "Escape") setPendingNotes(m => {
+                    const next = new Map(m)
+                    next.delete(txn.id)
+                    return next
+                  })
+                }}
+                placeholder="Label (e.g. Paramount+)"
+                className="h-7 w-36 rounded-full border border-input bg-card px-2.5 text-[11px] text-foreground"
+                title="Saved with whichever decision you pick"
+              />
+            ) : (
+              <button
+                type="button"
+                onClick={() => setPendingNotes(m => new Map(m).set(txn.id, ""))}
+                className="px-2 py-1 rounded-full text-[11px] border border-dashed border-border text-muted-foreground hover:border-primary/50 transition-colors"
+              >
+                + label
               </button>
             )}
             {!expanded ? (
