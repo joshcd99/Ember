@@ -74,11 +74,28 @@ export function computePlannedBuckets(
     savingsDebt += Math.max(0, paying - d.minimum_payment)
   }
 
+  // Budgeted variable spending (groceries, gas…) counts like bills do,
+  // weekly budgets normalized to monthly
+  for (const c of categories) {
+    const budget = Math.max(0, c.weekly_budget ?? 0) * WEEKS_PER_MONTH
+    if (budget <= 0) continue
+    if (c.classification === "need") needs += budget
+    else if (c.classification === "want") wants += budget
+    else unclassified += budget
+  }
+
   if (householdSettings?.extra_payment_type === "fixed") {
     savingsDebt += householdSettings.extra_payment_amount ?? 0
   }
 
   return { income, needs, wants, savingsDebt, unclassified }
+}
+
+export const WEEKS_PER_MONTH = 52 / 12
+
+/** Sum of all per-category weekly spending budgets */
+export function totalWeeklyBudget(categories: BillCategory[]): number {
+  return categories.reduce((sum, c) => sum + Math.max(0, c.weekly_budget ?? 0), 0)
 }
 
 export const pctOf = (b: Buckets, v: number) => b.income > 0 ? (v / b.income) * 100 : 0

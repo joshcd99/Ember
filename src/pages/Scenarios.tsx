@@ -119,8 +119,8 @@ export function Scenarios() {
   const debouncedIncomeText = useDebounce(incomeText, 300)
 
   useEffect(() => {
-    const val = Math.max(-1000, Math.min(2000, Number(debouncedIncomeText) || 0))
-    setIncomeSlider(val)
+    // No caps: the typed value governs; the slider just pins at its ends
+    setIncomeSlider(Number(debouncedIncomeText) || 0)
   }, [debouncedIncomeText])
 
   // --- State: Income split (% of income change allocated to debt) ---
@@ -484,13 +484,18 @@ export function Scenarios() {
 
             {/* 2. Income change */}
             <div className={cn(hasDebts && "border-t border-border pt-4", "pb-4")}>
-              <label className="text-sm font-medium">Income change</label>
-              <p className="text-xs text-muted-foreground mb-2">More fuel — or less</p>
+              <label className="text-sm font-medium">Monthly income change</label>
+              <p className="text-xs text-muted-foreground mb-2">
+                Per month, take-home. Type any amount — the slider is just a shortcut.
+                {incomeSlider !== 0 && (
+                  <span className="text-foreground font-medium"> ≈ {formatCurrency(incomeSlider * 12)}/year</span>
+                )}
+              </p>
               <div className="flex items-center gap-3">
                 <input
                   type="range"
-                  min={-1000}
-                  max={2000}
+                  min={-2000}
+                  max={5000}
                   step={50}
                   value={incomeSlider}
                   onChange={e => {

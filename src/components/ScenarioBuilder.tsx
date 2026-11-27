@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { useScenario, type Scenario, type ScenarioPurchase } from "@/contexts/ScenarioContext"
 import { splitByGroup } from "@/lib/debt-groups"
+import { recurrenceToMonthlyMultiplier } from "@/lib/recurrence"
 import { formatCurrency, formatCurrencyExact, cn } from "@/lib/utils"
 import { FlaskConical, Plus, X } from "lucide-react"
 
@@ -11,6 +12,7 @@ interface PurchaseDraft {
   label: string
   amount: string
   source: string
+  date: string
 }
 
 /**
@@ -20,18 +22,22 @@ interface PurchaseDraft {
  */
 export function ScenarioBuilder() {
   const { scenario, setScenario, rawData } = useScenario()
-  const { debts, cashAccounts } = rawData
+  const { debts, cashAccounts, incomeSources } = rawData
 
   const [paidOff, setPaidOff] = useState<Set<string>>(new Set(scenario?.paidOffDebtIds ?? []))
   const [purchases, setPurchases] = useState<PurchaseDraft[]>(
-    scenario?.purchases.map(p => ({ label: p.label, amount: String(p.amount), source: p.source })) ?? []
+    scenario?.purchases.map(p => ({ label: p.label, amount: String(p.amount), source: p.source, date: p.date ?? "" })) ?? []
   )
+  const [raiseSource, setRaiseSource] = useState(scenario?.raise?.sourceId ?? "")
+  const [raiseDelta, setRaiseDelta] = useState(scenario?.raise?.delta ? String(scenario.raise.delta) : "")
 
   // Keep drafts in sync when the scenario is exited elsewhere (banner)
   useEffect(() => {
     if (!scenario) {
       setPaidOff(new Set())
       setPurchases([])
+      setRaiseSource("")
+      setRaiseDelta("")
     }
   }, [scenario])
 
@@ -49,11 +55,17 @@ export function ScenarioBuilder() {
     return paidOff.has(debtId) || [...paidOff].some(key => choices.find(c => c.key === key)?.ids.includes(debtId))
   }
 
+  const todayISO = new Date().toISOString().slice(0, 10)
   const payoffCost = choices.filter(c => paidOff.has(c.key)).reduce((s, c) => s + c.balance, 0)
-  const cashPurchases = purchases.filter(p => p.source === "cash").reduce((s, p) => s + (Number(p.amount) || 0), 0)
+  const cashPurchases = purchases
+    .filter(p => p.source === "cash" && !(p.date && p.date > todayISO))
+    .reduce((s, p) => s + (Number(p.amount) || 0), 0)
+  const scheduledPurchases = purchases
+    .filter(p => p.source === "cash" && p.date && p.date > todayISO)
+    .reduce((s, p) => s + (Number(p.amount) || 0), 0)
   const totalCash = cashAccounts.filter(a => a.include_in_cash_flow !== false).reduce((s, a) => s + a.current_balance, 0)
   const cashAfter = totalCash - payoffCost - cashPurchases
-  const hasAnything = paidOff.size > 0 || purchases.some(p => Number(p.amount) > 0)
+  const hasAnything = paidOff.size > 0 || purchases.some(p => Number(p.amount) > 0) || (!!raiseSource && (Number(raiseDelta) || 0) !== 0)
 
   const activate = () => {
     const ids = new Set<string>()
@@ -64,12 +76,16 @@ export function ScenarioBuilder() {
     if (ids.size > 0) parts.push(`${paidOff.size} debt${paidOff.size === 1 ? "" : "s"} paid off`)
     const realPurchases: ScenarioPurchase[] = purchases
       .filter(p => Number(p.amount) > 0)
-      .map(p => ({ label: p.label.trim() || "Purchase", amount: Number(p.amount), source: p.source || "cash" }))
+      .map(p => ({ label: p.label.trim() || "Purchase", amount: Number(p.amount), source: p.source || "cash", date: p.date || null }))
     if (realPurchases.length > 0) parts.push(realPurchases.map(p => p.label).join(", "))
+    const delta = Number(raiseDelta) || 0
+    const raise = raiseSource && delta !== 0 ? { sourceId: raiseSource, delta } : null
+    if (raise) parts.push(`${delta > 0 ? "+" : ""}${delta}/check ${delta > 0 ? "raise" : "cut"}`)
     const s: Scenario = {
       name: parts.join(" + ") || "What-if",
       paidOffDebtIds: [...ids],
       purchases: realPurchases,
+      raise,
     }
     setScenario(s)
   }
@@ -142,14 +158,61 @@ export function ScenarioBuilder() {
                 <option value="cash">From cash</option>
                 {cards.map(d => <option key={d.id} value={d.id}>On {d.name}</option>)}
               </select>
+              <input
+                type="date"
+                value={p.date}
+                min={todayISO}
+                onChange={e => setPurchases(ps => ps.map((x, xi) => xi === i ? { ...x, date: e.target.value } : x))}
+                title="Optional: a future date makes this a scheduled event instead of spending today"
+                className="h-8 rounded-lg border border-input bg-card px-2 text-sm text-foreground"
+              />
               <button type="button" onClick={() => setPurchases(ps => ps.filter((_, xi) => xi !== i))} className="text-muted-foreground hover:text-foreground">
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
           ))}
-          <Button variant="outline" size="sm" onClick={() => setPurchases(ps => [...ps, { label: "", amount: "", source: "cash" }])}>
+          <Button variant="outline" size="sm" onClick={() => setPurchases(ps => [...ps, { label: "", amount: "", source: "cash", date: "" }])}>
             <Plus className="h-4 w-4" /> Add purchase
           </Button>
+        </div>
+
+        <div className="space-y-1.5">
+          <p className="text-xs font-medium text-muted-foreground">Raise (per paycheck)</p>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <select
+              value={raiseSource}
+              onChange={e => setRaiseSource(e.target.value)}
+              className="h-8 rounded-lg border border-input bg-card px-2 text-sm text-foreground"
+            >
+              <option value="">No raise</option>
+              {incomeSources.map(src => (
+                <option key={src.id} value={src.id}>{src.name} — {formatCurrencyExact(src.amount)}/check</option>
+              ))}
+            </select>
+            {raiseSource && (
+              <div className="relative w-28">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">$</span>
+                <Input
+                  type="number"
+                  value={raiseDelta}
+                  onChange={e => setRaiseDelta(e.target.value)}
+                  placeholder="+200"
+                  className="h-8 pl-7 text-sm"
+                />
+              </div>
+            )}
+            {raiseSource && (() => {
+              const src = incomeSources.find(x => x.id === raiseSource)
+              const delta = Number(raiseDelta) || 0
+              const monthly = src && delta !== 0 ? delta * recurrenceToMonthlyMultiplier(src) : 0
+              return (
+                <span className="text-xs text-muted-foreground">
+                  per paycheck (negative for a cut)
+                  {monthly !== 0 && <span className="text-foreground font-medium"> ≈ {formatCurrency(monthly)}/mo · {formatCurrency(monthly * 12)}/yr</span>}
+                </span>
+              )
+            })()}
+          </div>
         </div>
 
         {hasAnything && (
@@ -159,6 +222,7 @@ export function ScenarioBuilder() {
               {formatCurrencyExact(cashAfter)}
             </span>
             {cashAfter < 0 && " — this plan costs more cash than you have"}
+            {scheduledPurchases > 0 && ` · ${formatCurrency(scheduledPurchases)} scheduled for later`}
           </p>
         )}
 

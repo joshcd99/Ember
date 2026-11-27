@@ -210,6 +210,28 @@ export function DailyReview() {
     return [...sums.entries()].sort((a, b) => b[1] - a[1])
   }, [monthTxns, reviews])
 
+  // This week's spending per category (Sunday start), for weekly budgets
+  const weekSpending = useMemo(() => {
+    const start = new Date()
+    start.setDate(start.getDate() - start.getDay())
+    const startISO = toISO(start)
+    const sums = new Map<string, number>()
+    for (const t of monthTxns) {
+      if (t.posted < startISO) continue
+      const r = reviews.get(t.id)
+      if (r?.kind === "spending" && r.category) {
+        sums.set(r.category, (sums.get(r.category) ?? 0) + Math.abs(t.amount))
+      } else if (r?.kind === "split") {
+        for (const part of r.splits ?? []) {
+          if (part.kind === "spending" && part.category) {
+            sums.set(part.category, (sums.get(part.category) ?? 0) + part.amount)
+          }
+        }
+      }
+    }
+    return sums
+  }, [monthTxns, reviews])
+
   const assign = async (txn: ReviewTxn, review: Omit<TxnReview, "sf_txn_id" | "auto">) => {
     const note = pendingNotes.get(txn.id)?.trim() || null
     const row: TxnReview = { sf_txn_id: txn.id, auto: false, ...review, note }
@@ -800,11 +822,19 @@ export function DailyReview() {
             <div className="flex flex-wrap gap-2">
               {spendingByCategory.map(([name, total]) => {
                 const cat = billCategories.find(c => c.name === name)
+                const budget = cat?.weekly_budget ?? 0
+                const weekSpent = weekSpending.get(name) ?? 0
+                const over = budget > 0 && weekSpent > budget
                 return (
                   <span key={name} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs bg-muted">
                     <span className="h-2 w-2 rounded-full" style={{ backgroundColor: cat?.color ?? "#D4A844" }} />
                     {name}
                     <span className="font-semibold">{formatCurrencyExact(total)}</span>
+                    {budget > 0 && (
+                      <span className={over ? "text-destructive font-medium" : "text-muted-foreground"}>
+                        · wk {formatCurrencyExact(weekSpent)}/{formatCurrencyExact(budget)}
+                      </span>
+                    )}
                   </span>
                 )
               })}

@@ -104,6 +104,8 @@ export interface BillCategory {
   classification?: "need" | "want" | null
   // Two-level taxonomy: subcategories share a group (e.g. "Food")
   group_name?: string | null
+  // Planned weekly variable spending for this category (groceries etc.)
+  weekly_budget?: number | null
 }
 
 // Learned review rule: this merchant always gets this treatment

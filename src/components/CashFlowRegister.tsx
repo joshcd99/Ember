@@ -3,6 +3,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { useAppData } from "@/contexts/DataContext"
 import { getOccurrencesInRange } from "@/lib/recurrence"
 import { splitByGroup } from "@/lib/debt-groups"
+import { totalWeeklyBudget } from "@/lib/fifty-thirty-twenty"
 import { reconcileExpected, type ExpectedEvent } from "@/lib/reconcile"
 import { useBankFeed } from "@/hooks/useBankFeed"
 import { formatCurrency, formatDate, cn } from "@/lib/utils"
@@ -19,7 +20,7 @@ interface RegisterRow {
 }
 
 export function CashFlowRegister() {
-  const { bills, incomeSources, debts, transactions, savingsAccount, cashAccounts } = useAppData()
+  const { bills, incomeSources, debts, transactions, savingsAccount, cashAccounts, billCategories } = useAppData()
   const [expanded, setExpanded] = useState(false)
 
   const feed = useBankFeed()
@@ -135,6 +136,25 @@ export function CashFlowRegister() {
       })
     }
 
+    // Budgeted variable spending for the rest of the month (groceries
+    // etc.), prorated by days remaining
+    const dailyBudget = totalWeeklyBudget(billCategories) / 7
+    if (dailyBudget > 0) {
+      const daysInMonth = endOfMonth(now).getDate()
+      const daysLeft = Math.max(0, daysInMonth - now.getDate())
+      const remaining = Math.round(dailyBudget * daysLeft * 100) / 100
+      if (remaining > 0) {
+        balance -= remaining
+        result.push({
+          date: endOfMonth(now),
+          label: "Budgeted spending (rest of month)",
+          type: "bill",
+          amount: -remaining,
+          runningBalance: balance,
+        })
+      }
+    }
+
     // Ending projected balance
     result.push({
       date: endOfMonth(now),
@@ -145,7 +165,7 @@ export function CashFlowRegister() {
     })
 
     return { rows: result, matched }
-  }, [bills, incomeSources, debts, transactions, cashAnchor, feed])
+  }, [bills, incomeSources, debts, transactions, cashAnchor, feed, billCategories])
 
   return (
     <Card>

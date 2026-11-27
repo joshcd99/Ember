@@ -1,7 +1,7 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from "react"
 import { DataContext, useAppData } from "@/contexts/DataContext"
 import type { AppData } from "@/hooks/useData"
-import type { Debt, SavingsAccount } from "@/types/database"
+import type { Bill, Debt, IncomeSource, SavingsAccount } from "@/types/database"
 
 /**
  * A sandbox world: debts paid off today, large purchases made (from cash
@@ -14,12 +14,17 @@ export interface ScenarioPurchase {
   amount: number
   /** "cash" or a debt id to charge it to */
   source: string
+  /** Optional future date — the purchase becomes a scheduled event
+   *  instead of hitting the balance today */
+  date?: string | null
 }
 
 export interface Scenario {
   name: string
   paidOffDebtIds: string[]
   purchases: ScenarioPurchase[]
+  /** Per-paycheck raise (or cut) on one income source */
+  raise?: { sourceId: string; delta: number } | null
 }
 
 interface ScenarioState {
@@ -36,12 +41,44 @@ const STORAGE_KEY = "ember-scenario"
 function applyScenario(data: AppData, s: Scenario): AppData {
   const paidOff = new Set(s.paidOffDebtIds)
   const chargeByDebt = new Map<string, number>()
+  const todayISO = new Date().toISOString().slice(0, 10)
   let cashOut = 0
-  for (const p of s.purchases) {
+  const scheduled: Bill[] = []
+  for (const [i, p] of s.purchases.entries()) {
     if (!(p.amount > 0)) continue
-    if (p.source === "cash") cashOut += p.amount
-    else chargeByDebt.set(p.source, (chargeByDebt.get(p.source) ?? 0) + p.amount)
+    const future = !!p.date && p.date > todayISO
+    if (p.source === "cash") {
+      if (future) {
+        // A future purchase is a scheduled one-off event, not a hit to
+        // today's balance — the calendar and register pick it up
+        scheduled.push({
+          id: `scenario-purchase-${i}`,
+          household_id: "",
+          name: `🧪 ${p.label}`,
+          amount: p.amount,
+          frequency: "monthly",
+          next_due_date: p.date!,
+          category: "Other",
+          recurrence_type: "monthly",
+          recurrence_interval: 1,
+          recurrence_unit: "month",
+          recurrence_end_type: "after_occurrences",
+          recurrence_end_occurrences: 1,
+        } as Bill)
+      } else {
+        cashOut += p.amount
+      }
+    } else {
+      chargeByDebt.set(p.source, (chargeByDebt.get(p.source) ?? 0) + p.amount)
+    }
   }
+
+  const incomeSources: IncomeSource[] = s.raise && s.raise.delta !== 0
+    ? data.incomeSources.map(src =>
+        src.id === s.raise!.sourceId
+          ? { ...src, amount: Math.max(0, src.amount + s.raise!.delta) }
+          : src)
+    : data.incomeSources
 
   const debts: Debt[] = data.debts.map(d => {
     if (paidOff.has(d.id)) {
@@ -76,7 +113,14 @@ function applyScenario(data: AppData, s: Scenario): AppData {
     ? cashAccounts.find(a => a.id === data.savingsAccount!.id) ?? data.savingsAccount
     : data.savingsAccount
 
-  return { ...data, debts, cashAccounts, savingsAccount }
+  return {
+    ...data,
+    debts,
+    cashAccounts,
+    savingsAccount,
+    incomeSources,
+    bills: scheduled.length > 0 ? [...data.bills, ...scheduled] : data.bills,
+  }
 }
 
 export function ScenarioProvider({ children }: { children: ReactNode }) {

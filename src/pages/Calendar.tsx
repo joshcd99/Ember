@@ -5,6 +5,7 @@ import { useAppData } from "@/contexts/DataContext"
 import { getOccurrencesInRange } from "@/lib/recurrence"
 import { calculatePayoff, type Strategy } from "@/lib/payoff-engine"
 import { splitByGroup } from "@/lib/debt-groups"
+import { totalWeeklyBudget } from "@/lib/fifty-thirty-twenty"
 import { reconcileExpected, type ExpectedEvent } from "@/lib/reconcile"
 import { useBankFeed } from "@/hooks/useBankFeed"
 import type { Debt } from "@/types/database"
@@ -255,7 +256,9 @@ export function Calendar() {
     }
 
     // Today and future: the current balance plus scheduled events that
-    // haven't already posted
+    // haven't already posted, with budgeted variable spending (groceries
+    // etc.) dripped in daily
+    const dailyBudget = totalWeeklyBudget(billCategories) / 7
     let running = startBalance
     for (const d of eachDayOfInterval({ start: today, end: calendarEnd })) {
       const key = format(d, "yyyy-MM-dd")
@@ -264,11 +267,14 @@ export function Calendar() {
         if (event.type === "income") running += event.amount
         else running -= event.amount
       }
+      if (dailyBudget > 0 && d > today) {
+        running -= dailyBudget
+      }
       map.set(key, running)
     }
 
     return map
-  }, [fullEventsMap, calendarStart, calendarEnd, savingsAccount, cashAccounts, feed])
+  }, [fullEventsMap, calendarStart, calendarEnd, savingsAccount, cashAccounts, feed, billCategories])
 
   if (loading) {
     return <div className="animate-pulse text-muted-foreground py-12 text-center">Loading...</div>

@@ -185,7 +185,24 @@ export function CategoryManager() {
                       <Pencil className="h-3 w-3 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
                     </button>
                   )}
-                  <div className="flex gap-1 shrink-0">
+                  <div className="flex items-center gap-1 shrink-0">
+                    <div className="relative w-20" title="Weekly budget for this category">
+                      <span className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground text-[11px]">$</span>
+                      <input
+                        type="number"
+                        key={`${cat.id}-${cat.weekly_budget ?? ""}`}
+                        defaultValue={cat.weekly_budget ?? ""}
+                        placeholder="/wk"
+                        onBlur={e => {
+                          const v = Number(e.target.value)
+                          const next = v > 0 ? v : null
+                          if (next !== (cat.weekly_budget ?? null)) {
+                            updateBillCategory(cat.id, { weekly_budget: next })
+                          }
+                        }}
+                        className="h-6 w-full rounded-lg border border-input bg-card pl-5 pr-1 text-[11px] text-foreground"
+                      />
+                    </div>
                     {(["need", "want"] as const).map(cls => (
                       <button
                         key={cls}
