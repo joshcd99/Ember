@@ -4,8 +4,7 @@ import { Button } from "@/components/ui/button"
 import { useAuth } from "@/contexts/AuthContext"
 import { useAppData } from "@/contexts/DataContext"
 import { supabase } from "@/lib/supabase"
-import { suggestForTxn, type AccountInfo, type ReviewTxn } from "@/lib/txn-suggest"
-import { normalizeMerchant } from "@/lib/recurring-detector"
+import { ruleKeyForTxn, suggestForTxn, type AccountInfo, type ReviewTxn } from "@/lib/txn-suggest"
 import { AddCategory } from "@/components/AddCategory"
 import { formatCurrencyExact, formatDate, cn } from "@/lib/utils"
 import { CalendarCheck, Check, ChevronLeft, ChevronRight, Inbox, Sparkles, Wand2, X } from "lucide-react"
@@ -18,6 +17,7 @@ interface TxnReview {
   debt_id: string | null
   category: string | null
   auto?: boolean
+  note?: string | null
 }
 
 interface RuleRow {
@@ -58,6 +58,8 @@ export function DailyReview() {
   const [rules, setRules] = useState<Map<string, RuleRow>>(new Map())
   const [loading, setLoading] = useState(true)
   const [expandedTxn, setExpandedTxn] = useState<string | null>(null)
+  const [noteEditFor, setNoteEditFor] = useState<string | null>(null)
+  const [noteDraft, setNoteDraft] = useState("")
 
   const monthKey = day.slice(0, 7)
 
@@ -85,7 +87,7 @@ export function DailyReview() {
           .limit(2000),
         supabase
           .from("txn_reviews")
-          .select("sf_txn_id, kind, bill_id, income_source_id, debt_id, category, auto")
+          .select("sf_txn_id, kind, bill_id, income_source_id, debt_id, category, auto, note")
           .eq("household_id", householdId)
           .limit(5000),
         supabase
@@ -111,7 +113,7 @@ export function DailyReview() {
   // Rules never apply silently: a matching rule becomes the row's
   // pre-filled suggestion, awaiting the user's tap (or accept-all)
   const ruleSuggestionFor = (txn: ReviewTxn): { label: string; review: Omit<TxnReview, "sf_txn_id" | "auto"> } | null => {
-    const rule = rules.get(normalizeMerchant(txn.description))
+    const rule = rules.get(ruleKeyForTxn(txn.description, txn.amount))
     if (!rule) return null
     const label =
       rule.kind === "spending" ? `${rule.category ?? "Spending"} (your rule)`
@@ -203,7 +205,7 @@ export function DailyReview() {
     }
     // Teach the rule: this merchant gets this treatment from now on —
     // a category, or a link to a planned bill / income / debt payment
-    const key = normalizeMerchant(txn.description)
+    const key = ruleKeyForTxn(txn.description, txn.amount)
     if (key) {
       const rule: RuleRow = {
         merchant_key: key,
@@ -231,7 +233,7 @@ export function DailyReview() {
     // Undoing a review retires the matching rule (auto or not) — otherwise
     // the rule would immediately re-apply and undo would look broken
     if (prev) {
-      const key = normalizeMerchant(txn.description)
+      const key = ruleKeyForTxn(txn.description, txn.amount)
       const rule = key ? rules.get(key) : undefined
       if (key && rule && rule.kind === prev.kind && rule.category === prev.category
           && rule.bill_id === (prev.bill_id ?? null)
@@ -270,6 +272,16 @@ export function DailyReview() {
       .from("txn_reviews")
       .upsert(rows.map(r => ({ household_id: householdId!, ...r })), { onConflict: "sf_txn_id" })
     if (error) console.error("DailyReview: accept-all failed", error)
+  }
+
+  const saveNote = async (txn: ReviewTxn) => {
+    const prev = reviews.get(txn.id)
+    if (!prev) return
+    const note = noteDraft.trim() || null
+    setNoteEditFor(null)
+    setReviews(m => new Map(m).set(txn.id, { ...prev, note }))
+    const { error } = await supabase.from("txn_reviews").update({ note }).eq("sf_txn_id", txn.id)
+    if (error) console.error("DailyReview: note save failed", error)
   }
 
   const reviewLabel = (r: TxnReview): { label: string; color?: string } => {
@@ -328,7 +340,7 @@ export function DailyReview() {
           (() => {
             const { label, color } = reviewLabel(review)
             return (
-              <div className="flex items-center gap-1.5 text-xs">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
                 <Check className="h-3.5 w-3.5 text-success" />
                 <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
                 <span className="text-muted-foreground">{label}</span>
@@ -336,6 +348,37 @@ export function DailyReview() {
                   <span className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground/70">
                     <Wand2 className="h-2.5 w-2.5" /> auto
                   </span>
+                )}
+                {noteEditFor === txn.id ? (
+                  <input
+                    autoFocus
+                    value={noteDraft}
+                    onChange={e => setNoteDraft(e.target.value)}
+                    onBlur={() => saveNote(txn)}
+                    onKeyDown={e => {
+                      if (e.key === "Enter") (e.target as HTMLInputElement).blur()
+                      if (e.key === "Escape") setNoteEditFor(null)
+                    }}
+                    placeholder="Label (e.g. Paramount+)"
+                    className="h-6 w-36 rounded-lg border border-input bg-card px-2 text-[11px] text-foreground"
+                  />
+                ) : review.note ? (
+                  <button
+                    type="button"
+                    onClick={() => { setNoteDraft(review.note ?? ""); setNoteEditFor(txn.id) }}
+                    className="italic text-muted-foreground/80 hover:text-foreground transition-colors"
+                    title="Edit label"
+                  >
+                    “{review.note}”
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => { setNoteDraft(""); setNoteEditFor(txn.id) }}
+                    className="text-[10px] text-muted-foreground/50 hover:text-muted-foreground border border-dashed border-border rounded-full px-1.5 py-0.5 transition-colors"
+                  >
+                    + label
+                  </button>
                 )}
               </div>
             )

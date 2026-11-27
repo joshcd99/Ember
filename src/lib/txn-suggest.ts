@@ -40,6 +40,20 @@ const amountClose = (actual: number, expected: number) =>
 const amountExact = (actual: number, expected: number) =>
   expected > 0 && Math.abs(actual - expected) <= Math.max(expected * 0.005, 0.5)
 
+/**
+ * Payment processors whose descriptors say nothing about the merchant
+ * ("ACH: PAYPAL" could be any subscription). A bare processor key gets
+ * the amount appended, so each steady charge learns its own rule —
+ * mirroring the recurring scanner's per-amount buckets.
+ */
+const BARE_PROCESSORS = new Set(["paypal", "venmo", "cash app", "cashapp", "zelle", "apple cash", "square", "sq"])
+
+export function ruleKeyForTxn(description: string, amount: number): string {
+  const key = normalizeMerchant(description)
+  if (key && BARE_PROCESSORS.has(key)) return `${key}#${Math.abs(amount).toFixed(2)}`
+  return key
+}
+
 /** Any shared merchant token between a transaction and a planned item's name */
 const namesOverlap = (description: string, name: string): boolean => {
   const a = new Set(normalizeMerchant(description).split(" ").filter(Boolean))
