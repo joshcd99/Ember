@@ -44,7 +44,7 @@ export function FiftyThirtyTwentyCard() {
           .limit(2000),
         supabase
           .from("txn_reviews")
-          .select("sf_txn_id, kind, bill_id, debt_id, category")
+          .select("sf_txn_id, kind, bill_id, debt_id, category, splits")
           .eq("household_id", householdId)
           .limit(5000),
       ])
@@ -62,6 +62,21 @@ export function FiftyThirtyTwentyCard() {
         else if (r.kind === "debt") {
           if (r.debt_id) paidPerDebt.set(r.debt_id, (paidPerDebt.get(r.debt_id) ?? 0) + amt)
           else unlinkedDebtPaid += amt
+        }
+        else if (r.kind === "split") {
+          for (const p of r.splits ?? []) {
+            if (p.kind === "income") b.income += p.amount
+            else if (p.kind === "debt") {
+              if (p.debt_id) paidPerDebt.set(p.debt_id, (paidPerDebt.get(p.debt_id) ?? 0) + p.amount)
+              else unlinkedDebtPaid += p.amount
+            } else {
+              const categoryName = p.kind === "bill" ? bills.find(bl => bl.id === p.bill_id)?.category : p.category
+              const cls = classificationOf(categoryName, billCategories)
+              if (cls === "need") b.needs += p.amount
+              else if (cls === "want") b.wants += p.amount
+              else b.unclassified += p.amount
+            }
+          }
         }
         else if (r.kind === "spending" || r.kind === "bill") {
           const categoryName = r.kind === "bill"

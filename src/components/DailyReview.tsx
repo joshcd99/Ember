@@ -9,15 +9,25 @@ import { AddCategory } from "@/components/AddCategory"
 import { formatCurrencyExact, formatDate, cn } from "@/lib/utils"
 import { CalendarCheck, Check, ChevronLeft, ChevronRight, Inbox, Sparkles, Wand2, X } from "lucide-react"
 
+interface SplitPart {
+  kind: "spending" | "debt" | "bill" | "income"
+  category: string | null
+  bill_id: string | null
+  income_source_id: string | null
+  debt_id: string | null
+  amount: number
+}
+
 interface TxnReview {
   sf_txn_id: string
-  kind: "bill" | "income" | "debt" | "spending" | "transfer" | "ignore"
+  kind: "bill" | "income" | "debt" | "spending" | "transfer" | "ignore" | "split"
   bill_id: string | null
   income_source_id: string | null
   debt_id: string | null
   category: string | null
   auto?: boolean
   note?: string | null
+  splits?: SplitPart[] | null
 }
 
 interface RuleRow {
@@ -60,6 +70,8 @@ export function DailyReview() {
   const [expandedTxn, setExpandedTxn] = useState<string | null>(null)
   const [noteEditFor, setNoteEditFor] = useState<string | null>(null)
   const [pendingNotes, setPendingNotes] = useState<Map<string, string>>(new Map())
+  const [splitFor, setSplitFor] = useState<string | null>(null)
+  const [splitParts, setSplitParts] = useState<Array<{ target: string; amount: string }>>([])
   const [noteDraft, setNoteDraft] = useState("")
 
   const monthKey = day.slice(0, 7)
@@ -88,7 +100,7 @@ export function DailyReview() {
           .limit(2000),
         supabase
           .from("txn_reviews")
-          .select("sf_txn_id, kind, bill_id, income_source_id, debt_id, category, auto, note")
+          .select("sf_txn_id, kind, bill_id, income_source_id, debt_id, category, auto, note, splits")
           .eq("household_id", householdId)
           .limit(5000),
         supabase
@@ -187,6 +199,12 @@ export function DailyReview() {
       const r = reviews.get(t.id)
       if (r?.kind === "spending" && r.category) {
         sums.set(r.category, (sums.get(r.category) ?? 0) + Math.abs(t.amount))
+      } else if (r?.kind === "split") {
+        for (const p of r.splits ?? []) {
+          if (p.kind === "spending" && p.category) {
+            sums.set(p.category, (sums.get(p.category) ?? 0) + p.amount)
+          }
+        }
       }
     }
     return [...sums.entries()].sort((a, b) => b[1] - a[1])
@@ -296,6 +314,56 @@ export function DailyReview() {
     if (error) console.error("DailyReview: note save failed", error)
   }
 
+  const startSplit = (txn: ReviewTxn) => {
+    setSplitFor(txn.id)
+    setExpandedTxn(txn.id)
+    setSplitParts([{ target: "", amount: "" }, { target: "", amount: "" }])
+  }
+
+  const saveSplit = async (txn: ReviewTxn) => {
+    const parts: SplitPart[] = []
+    for (const p of splitParts) {
+      const amt = Number(p.amount)
+      const [t, id] = p.target.split("|")
+      if (!t || !id || !(amt > 0)) return
+      parts.push({
+        kind: t === "cat" ? "spending" : (t as SplitPart["kind"]),
+        category: t === "cat" ? id : null,
+        debt_id: t === "debt" ? id : null,
+        bill_id: t === "bill" ? id : null,
+        income_source_id: t === "income" ? id : null,
+        amount: Math.round(amt * 100) / 100,
+      })
+    }
+    const total = parts.reduce((sum, p) => sum + p.amount, 0)
+    if (Math.abs(total - Math.abs(txn.amount)) > 0.01) return
+    const note = pendingNotes.get(txn.id)?.trim() || null
+    const row: TxnReview = {
+      sf_txn_id: txn.id, kind: "split", bill_id: null, income_source_id: null,
+      debt_id: null, category: null, auto: false, note, splits: parts,
+    }
+    setReviews(prev => new Map(prev).set(txn.id, row))
+    setSplitFor(null)
+    setExpandedTxn(null)
+    const { error } = await supabase
+      .from("txn_reviews")
+      .upsert({ household_id: householdId!, ...row }, { onConflict: "sf_txn_id" })
+    if (error) {
+      console.error("DailyReview: split save failed", error)
+      setReviews(prev => {
+        const next = new Map(prev)
+        next.delete(txn.id)
+        return next
+      })
+    }
+  }
+
+  const splitPartName = (p: SplitPart): string =>
+    p.kind === "spending" ? (p.category ?? "Spending")
+    : p.kind === "debt" ? (debts.find(d => d.id === p.debt_id)?.name ?? "Debt")
+    : p.kind === "bill" ? (bills.find(b => b.id === p.bill_id)?.name ?? "Bill")
+    : (incomeSources.find(src => src.id === p.income_source_id)?.name ?? "Income")
+
   const reviewLabel = (r: TxnReview): { label: string; color?: string } => {
     switch (r.kind) {
       case "bill": return { label: bills.find(b => b.id === r.bill_id)?.name ?? "Bill", color: "#5F9EA0" }
@@ -307,6 +375,11 @@ export function DailyReview() {
         const cat = billCategories.find(c => c.name === r.category)
         return { label: r.category ?? "Spending", color: cat?.color ?? "#D4A844" }
       }
+      case "split":
+        return {
+          label: `Split: ${(r.splits ?? []).map(p => `${splitPartName(p)} ${formatCurrencyExact(p.amount)}`).join(" + ")}`,
+          color: "#5F9EA0",
+        }
     }
   }
 
@@ -439,6 +512,80 @@ export function DailyReview() {
               >
                 Categorize…
               </button>
+            ) : splitFor === txn.id ? (
+              <div className="w-full space-y-1.5">
+                {splitParts.map((part, i) => (
+                  <div key={i} className="flex items-center gap-1.5">
+                    <select
+                      value={part.target}
+                      onChange={e => setSplitParts(ps => ps.map((x, xi) => xi === i ? { ...x, target: e.target.value } : x))}
+                      className="h-7 flex-1 min-w-0 rounded-lg border border-input bg-card px-1.5 text-[11px] text-foreground"
+                    >
+                      <option value="">Goes to…</option>
+                      <optgroup label="Categories">
+                        {billCategories.map(c => <option key={c.id} value={`cat|${c.name}`}>{c.name}</option>)}
+                      </optgroup>
+                      {debts.length > 0 && (
+                        <optgroup label="Debt payments">
+                          {[...debts].sort((a, b) => a.name.localeCompare(b.name)).map(d => (
+                            <option key={d.id} value={`debt|${d.id}`}>{d.name} — {formatCurrencyExact(d.actual_payment ?? d.minimum_payment)}/mo</option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {bills.length > 0 && (
+                        <optgroup label="Expenses">
+                          {bills.map(b => <option key={b.id} value={`bill|${b.id}`}>{b.name} — {formatCurrencyExact(b.amount)}</option>)}
+                        </optgroup>
+                      )}
+                      {incomeSources.length > 0 && (
+                        <optgroup label="Income">
+                          {incomeSources.map(src => <option key={src.id} value={`income|${src.id}`}>{src.name}</option>)}
+                        </optgroup>
+                      )}
+                    </select>
+                    <div className="relative w-24 shrink-0">
+                      <span className="absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground text-[11px]">$</span>
+                      <input
+                        type="number"
+                        value={part.amount}
+                        onChange={e => setSplitParts(ps => ps.map((x, xi) => xi === i ? { ...x, amount: e.target.value } : x))}
+                        placeholder="0.00"
+                        className="h-7 w-full rounded-lg border border-input bg-card pl-5 pr-1.5 text-[11px] text-foreground"
+                      />
+                    </div>
+                    {splitParts.length > 2 && (
+                      <button type="button" onClick={() => setSplitParts(ps => ps.filter((_, xi) => xi !== i))} className="text-muted-foreground hover:text-foreground">
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                ))}
+                {(() => {
+                  const assigned = splitParts.reduce((sum, p) => sum + (Number(p.amount) || 0), 0)
+                  const remaining = Math.round((Math.abs(txn.amount) - assigned) * 100) / 100
+                  const ready = Math.abs(remaining) <= 0.01 && splitParts.every(p => p.target && Number(p.amount) > 0)
+                  return (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setSplitParts(ps => [...ps, { target: "", amount: "" }])}
+                        className="px-2 py-1 rounded-full text-[11px] border border-dashed border-border text-muted-foreground hover:border-primary/50 transition-colors"
+                      >
+                        + part
+                      </button>
+                      <span className={cn("text-[11px]", Math.abs(remaining) <= 0.01 ? "text-success" : "text-warning")}>
+                        {Math.abs(remaining) <= 0.01 ? "fully allocated" : `${formatCurrencyExact(Math.abs(remaining))} ${remaining > 0 ? "left" : "over"}`}
+                      </span>
+                      <Button size="sm" className="h-7 text-xs" disabled={!ready} onClick={() => saveSplit(txn)}>
+                        Save split
+                      </Button>
+                      <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setSplitFor(null)}>
+                        Cancel
+                      </Button>
+                    </div>
+                  )
+                })()}
+              </div>
             ) : (
               <>
                 <select
@@ -498,6 +645,13 @@ export function DailyReview() {
                   className="px-2 py-1 rounded-full text-[11px] border border-border text-muted-foreground hover:border-primary/50 transition-colors"
                 >
                   Skip
+                </button>
+                <button
+                  type="button"
+                  onClick={() => startSplit(txn)}
+                  className="px-2 py-1 rounded-full text-[11px] border border-border text-muted-foreground hover:border-primary/50 transition-colors"
+                >
+                  Split…
                 </button>
                 {(() => {
                   // Chips grouped by category group, ungrouped last
