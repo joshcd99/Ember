@@ -7,9 +7,11 @@ import { FiftyThirtyTwentyCard } from "@/components/FiftyThirtyTwentyCard"
 import {
   BUCKET_COLORS,
   TARGETS,
+  WEEKS_PER_MONTH,
   computePlannedBuckets,
   meetsTargets,
   pctOf,
+  totalWeeklyBudget,
   type Buckets,
 } from "@/lib/fifty-thirty-twenty"
 import { splitByGroup } from "@/lib/debt-groups"
@@ -47,12 +49,12 @@ export function FiftyThirtyTwenty() {
     const strategy = (householdSettings?.preferred_strategy ?? "avalanche") as Strategy
     const extraType = householdSettings?.extra_payment_type ?? "fixed"
     const extraAmount = householdSettings?.extra_payment_amount ?? 0
-    const freeCash = Math.max(0, getMonthlyIncome(incomeSources) - getMonthlyBills(bills) - getMonthlyMinimums(debts))
+    const freeCash = Math.max(0, getMonthlyIncome(incomeSources) - getMonthlyBills(bills) - totalWeeklyBudget(billCategories, groupBudgets) * WEEKS_PER_MONTH - getMonthlyMinimums(debts))
     const extra = extraType === "percent_of_free_cash"
       ? Math.max(0, Math.floor(freeCash * (extraAmount / 100)))
       : extraAmount
     return calculatePayoff(debts, strategy, extra, null, householdSettings?.custom_debt_order)
-  }, [debts, bills, incomeSources, householdSettings])
+  }, [debts, bills, billCategories, groupBudgets, incomeSources, householdSettings])
 
   const payoffMonthFor = useMemo(() => {
     const map = new Map<string, number>()

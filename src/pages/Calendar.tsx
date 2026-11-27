@@ -5,7 +5,7 @@ import { useAppData } from "@/contexts/DataContext"
 import { getOccurrencesInRange } from "@/lib/recurrence"
 import { calculatePayoff, type Strategy } from "@/lib/payoff-engine"
 import { splitByGroup } from "@/lib/debt-groups"
-import { totalWeeklyBudget } from "@/lib/fifty-thirty-twenty"
+import { totalWeeklyBudget, WEEKS_PER_MONTH } from "@/lib/fifty-thirty-twenty"
 import { reconcileExpected, type ExpectedEvent } from "@/lib/reconcile"
 import { useBankFeed } from "@/hooks/useBankFeed"
 import type { Debt } from "@/types/database"
@@ -57,7 +57,7 @@ export function Calendar() {
     const savedStrategy = (householdSettings?.preferred_strategy ?? "avalanche") as Strategy
     const savedExtraType = householdSettings?.extra_payment_type ?? "fixed"
     const savedExtraAmount = householdSettings?.extra_payment_amount ?? 0
-    const cashFlow = Math.max(0, getMonthlyIncome(incomeSources) - getMonthlyBills(bills) - getMonthlyMinimums(debts))
+    const cashFlow = Math.max(0, getMonthlyIncome(incomeSources) - getMonthlyBills(bills) - totalWeeklyBudget(billCategories, groupBudgets) * WEEKS_PER_MONTH - getMonthlyMinimums(debts))
     const extra = savedExtraType === "percent_of_free_cash"
       ? Math.max(0, Math.floor(cashFlow * (savedExtraAmount / 100)))
       : savedExtraAmount
@@ -69,7 +69,7 @@ export function Calendar() {
       map.set(entry.id, d)
     }
     return map
-  }, [debts, incomeSources, bills, householdSettings])
+  }, [debts, incomeSources, bills, billCategories, groupBudgets, householdSettings])
 
   // Grouped debts (one servicer payment across several loans) appear on the
   // calendar as a single combined payment under the group's name

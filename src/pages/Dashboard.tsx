@@ -5,6 +5,7 @@ import { DebtFreeCountdown } from "@/components/DebtFreeCountdown"
 import { CashFlowRegister } from "@/components/CashFlowRegister"
 import { CashAccountsCard } from "@/components/CashAccountsCard"
 import { FiftyThirtyTwentyCard } from "@/components/FiftyThirtyTwentyCard"
+import { totalWeeklyBudget, WEEKS_PER_MONTH } from "@/lib/fifty-thirty-twenty"
 import {
   TrendingDown,
   Flame,
@@ -42,7 +43,7 @@ import { addDays } from "date-fns"
 import { getOccurrencesInRange } from "@/lib/recurrence"
 
 export function Dashboard() {
-  const { debts, bills, incomeSources, checkins, householdSettings, loading } = useAppData()
+  const { debts, bills, billCategories, groupBudgets, incomeSources, checkins, householdSettings, loading } = useAppData()
 
   if (loading) {
     return <div className="animate-pulse text-muted-foreground py-12 text-center">Loading your data...</div>
@@ -57,7 +58,8 @@ export function Dashboard() {
   const progressPercent = startingDebt > 0 ? (paidOff / startingDebt) * 100 : 0
 
   const monthlyIncome = getMonthlyIncome(incomeSources)
-  const monthlyBillsTotal = getMonthlyBills(bills)
+  // Fixed bills plus budgeted variable spending (weekly budgets, monthly-normalized)
+  const monthlyBillsTotal = getMonthlyBills(bills) + totalWeeklyBudget(billCategories, groupBudgets) * WEEKS_PER_MONTH
   const monthlyMinimums = getMonthlyMinimums(debts)
   const cashFlow = monthlyIncome - monthlyBillsTotal - monthlyMinimums
 

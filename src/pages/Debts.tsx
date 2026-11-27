@@ -51,6 +51,7 @@ import {
 } from "@/lib/promo-engine"
 import { computeInterestSavings } from "@/lib/interest-savings"
 import { splitByGroup, type DebtGroup } from "@/lib/debt-groups"
+import { totalWeeklyBudget, WEEKS_PER_MONTH } from "@/lib/fifty-thirty-twenty"
 import { DebtGroupCard } from "@/components/DebtGroupCard"
 import type { Debt, DebtType, ExtraPaymentType } from "@/types/database"
 
@@ -127,7 +128,7 @@ function SortableDebtRow({ debt, index }: { debt: Debt; index: number }) {
 }
 
 export function Debts() {
-  const { debts, incomeSources, bills, householdSettings, updateCustomDebtOrder, updatePayoffStrategy, loading } = useAppData()
+  const { debts, incomeSources, bills, billCategories, groupBudgets, householdSettings, updateCustomDebtOrder, updatePayoffStrategy, loading } = useAppData()
   const [modalOpen, setModalOpen] = useState(false)
   const [editingDebt, setEditingDebt] = useState<Debt | null>(null)
   const [saving, setSaving] = useState(false)
@@ -256,7 +257,7 @@ export function Debts() {
   }
 
   const monthlyIncome = getMonthlyIncome(incomeSources)
-  const monthlyBillsTotal = getMonthlyBills(bills)
+  const monthlyBillsTotal = getMonthlyBills(bills) + totalWeeklyBudget(billCategories, groupBudgets) * WEEKS_PER_MONTH
   const monthlyMinimums = getMonthlyMinimums(debts)
   const freeCash = Math.max(0, monthlyIncome - monthlyBillsTotal - monthlyMinimums)
 

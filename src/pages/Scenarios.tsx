@@ -16,6 +16,7 @@ import { useAppData } from "@/contexts/DataContext"
 import { getMonthlyIncome, getMonthlyBills, getMonthlyMinimums } from "@/lib/mock-data"
 import { calculatePayoff } from "@/lib/payoff-engine"
 import { projectSavings } from "@/lib/savings-engine"
+import { totalWeeklyBudget, WEEKS_PER_MONTH } from "@/lib/fifty-thirty-twenty"
 import { formatCurrency, cn } from "@/lib/utils"
 import {
   hasDeferredPromo,
@@ -84,7 +85,7 @@ function calendarToAbsMonth(calendarMonth: string): number {
 // --- Component ---
 
 export function Scenarios() {
-  const { debts, incomeSources, bills, savingsAccount, loading } = useAppData()
+  const { debts, incomeSources, bills, billCategories, groupBudgets, savingsAccount, loading } = useAppData()
 
   const now = new Date()
   const nowYear = now.getFullYear()
@@ -94,7 +95,7 @@ export function Scenarios() {
 
   // --- Derived financial values ---
   const monthlyIncome = getMonthlyIncome(incomeSources)
-  const monthlyBillsTotal = getMonthlyBills(bills)
+  const monthlyBillsTotal = getMonthlyBills(bills) + totalWeeklyBudget(billCategories, groupBudgets) * WEEKS_PER_MONTH
   const monthlyMinimums = getMonthlyMinimums(debts)
   const hasDebts = debts.length > 0
   const currentExtra = 0 // baseline assumes only minimums are paid
