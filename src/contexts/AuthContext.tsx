@@ -60,17 +60,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     async function resolveHousehold() {
       try {
-        // 1. Check for active membership via RPC helper (bypasses RLS)
-        const { data: hIds } = await supabase.rpc("user_household_ids")
-
-        if (cancelled) return
-
-        if (hIds && hIds.length > 0) {
-          setHouseholdId(hIds[0] as string)
-          return
-        }
-
-        // 2. Check for pending invite by email, accept via RPC
+        // 1. A pending invite always wins — even for a user who already has
+        // their own household (e.g. they signed in before the invite landed
+        // and got an empty auto-created one)
         const email = user!.email
         if (email) {
           const { data: acceptedId } = await supabase.rpc("accept_household_invite", {
@@ -83,6 +75,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             setHouseholdId(acceptedId as string)
             return
           }
+        }
+
+        // 2. Check for active membership via RPC helper (bypasses RLS)
+        const { data: hIds } = await supabase.rpc("user_household_ids")
+
+        if (cancelled) return
+
+        if (hIds && hIds.length > 0) {
+          setHouseholdId(hIds[0] as string)
+          return
         }
 
         // 3. Create new household + membership via RPC

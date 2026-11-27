@@ -57,7 +57,17 @@ export function useHousehold() {
       const { error: fnError } = await supabase.functions.invoke("invite-member", {
         body: { email },
       })
-      if (fnError) console.warn("useHousehold: invite email failed to send", fnError)
+      if (fnError) {
+        // Supabase refuses to re-invite an existing account — send a normal
+        // magic sign-in link instead so the person still gets an email.
+        // (Doesn't touch the current session; it's only verified on their end.)
+        console.warn("useHousehold: invite email failed, falling back to magic link", fnError)
+        const { error: otpError } = await supabase.auth.signInWithOtp({
+          email,
+          options: { shouldCreateUser: false, emailRedirectTo: window.location.origin },
+        })
+        if (otpError) console.warn("useHousehold: magic-link fallback failed", otpError)
+      }
     } catch (e) {
       console.warn("useHousehold: invite email failed to send", e)
     }
