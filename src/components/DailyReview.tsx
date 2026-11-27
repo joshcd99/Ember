@@ -22,8 +22,11 @@ interface TxnReview {
 
 interface RuleRow {
   merchant_key: string
-  kind: "spending" | "transfer" | "ignore"
+  kind: TxnReview["kind"]
   category: string | null
+  bill_id: string | null
+  income_source_id: string | null
+  debt_id: string | null
 }
 
 interface AccountRow extends AccountInfo {
@@ -89,7 +92,7 @@ export function DailyReview() {
           .limit(5000),
         supabase
           .from("merchant_rules")
-          .select("merchant_key, kind, category")
+          .select("merchant_key, kind, category, bill_id, income_source_id, debt_id")
           .eq("household_id", householdId)
           .limit(2000),
       ])
@@ -118,9 +121,9 @@ export function DailyReview() {
     const rows: TxnReview[] = pending.map(({ t, rule }) => ({
       sf_txn_id: t.id,
       kind: rule.kind,
-      bill_id: null,
-      income_source_id: null,
-      debt_id: null,
+      bill_id: rule.bill_id,
+      income_source_id: rule.income_source_id,
+      debt_id: rule.debt_id,
       category: rule.category,
       auto: true,
     }))
@@ -182,18 +185,23 @@ export function DailyReview() {
       })
       return
     }
-    // Teach the rule: this merchant gets this treatment from now on
-    // (planned bill/income/debt matches stay date-driven heuristics)
-    if (review.kind === "spending" || review.kind === "transfer" || review.kind === "ignore") {
-      const key = normalizeMerchant(txn.description)
-      if (key) {
-        const rule: RuleRow = { merchant_key: key, kind: review.kind, category: review.category }
-        setRules(prev => new Map(prev).set(key, rule))
-        const { error: ruleErr } = await supabase
-          .from("merchant_rules")
-          .upsert({ household_id: householdId!, ...rule }, { onConflict: "household_id,merchant_key" })
-        if (ruleErr) console.error("DailyReview: rule save failed", ruleErr)
+    // Teach the rule: this merchant gets this treatment from now on —
+    // a category, or a link to a planned bill / income / debt payment
+    const key = normalizeMerchant(txn.description)
+    if (key) {
+      const rule: RuleRow = {
+        merchant_key: key,
+        kind: review.kind,
+        category: review.category,
+        bill_id: review.bill_id,
+        income_source_id: review.income_source_id,
+        debt_id: review.debt_id,
       }
+      setRules(prev => new Map(prev).set(key, rule))
+      const { error: ruleErr } = await supabase
+        .from("merchant_rules")
+        .upsert({ household_id: householdId!, ...rule }, { onConflict: "household_id,merchant_key" })
+      if (ruleErr) console.error("DailyReview: rule save failed", ruleErr)
     }
   }
 
@@ -206,10 +214,13 @@ export function DailyReview() {
     })
     // Undoing a review retires the matching rule (auto or not) — otherwise
     // the rule would immediately re-apply and undo would look broken
-    if (prev && (prev.kind === "spending" || prev.kind === "transfer" || prev.kind === "ignore")) {
+    if (prev) {
       const key = normalizeMerchant(txn.description)
       const rule = key ? rules.get(key) : undefined
-      if (key && rule && rule.kind === prev.kind && rule.category === prev.category) {
+      if (key && rule && rule.kind === prev.kind && rule.category === prev.category
+          && rule.bill_id === (prev.bill_id ?? null)
+          && rule.income_source_id === (prev.income_source_id ?? null)
+          && rule.debt_id === (prev.debt_id ?? null)) {
         setRules(m => {
           const next = new Map(m)
           next.delete(key)
@@ -373,6 +384,40 @@ export function DailyReview() {
               </button>
             ) : (
               <>
+                <select
+                  value=""
+                  onChange={e => {
+                    const [kind, id] = e.target.value.split("|")
+                    if (!id) return
+                    assign(txn, {
+                      kind: kind as TxnReview["kind"],
+                      bill_id: kind === "bill" ? id : null,
+                      income_source_id: kind === "income" ? id : null,
+                      debt_id: kind === "debt" ? id : null,
+                      category: null,
+                    })
+                  }}
+                  className="h-7 rounded-full border border-border bg-card px-2 text-[11px] text-muted-foreground"
+                >
+                  <option value="">Link to planned…</option>
+                  {bills.length > 0 && (
+                    <optgroup label="Expenses">
+                      {bills.map(b => <option key={b.id} value={`bill|${b.id}`}>{b.name}</option>)}
+                    </optgroup>
+                  )}
+                  {debts.length > 0 && (
+                    <optgroup label="Debt payments">
+                      {[...debts].sort((a, b) => a.name.localeCompare(b.name)).map(d => (
+                        <option key={d.id} value={`debt|${d.id}`}>{d.name}</option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {incomeSources.length > 0 && (
+                    <optgroup label="Income">
+                      {incomeSources.map(s => <option key={s.id} value={`income|${s.id}`}>{s.name}</option>)}
+                    </optgroup>
+                  )}
+                </select>
                 {billCategories.map(cat => (
                   <button
                     key={cat.id}
