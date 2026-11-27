@@ -146,6 +146,7 @@ export function useData(): AppData {
         name: c.name,
         color: c.color,
         is_default: true,
+        classification: c.classification,
       }))
       await supabase.from("bill_categories").insert(seedRows)
       const { data: seeded } = await supabase.from("bill_categories").select("*").order("name")

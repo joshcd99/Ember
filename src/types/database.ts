@@ -100,6 +100,18 @@ export interface BillCategory {
   color: string
   is_default: boolean
   created_at: string
+  // 50/30/20 bucket; null = not yet sorted
+  classification?: "need" | "want" | null
+}
+
+// Learned review rule: this merchant always gets this treatment
+export interface MerchantRule {
+  id: string
+  household_id: string
+  merchant_key: string
+  kind: "spending" | "transfer" | "ignore"
+  category: string | null
+  created_at: string
 }
 
 export interface Bill {

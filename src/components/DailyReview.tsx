@@ -5,8 +5,9 @@ import { useAuth } from "@/contexts/AuthContext"
 import { useAppData } from "@/contexts/DataContext"
 import { supabase } from "@/lib/supabase"
 import { suggestForTxn, type AccountInfo, type ReviewTxn } from "@/lib/txn-suggest"
+import { normalizeMerchant } from "@/lib/recurring-detector"
 import { formatCurrencyExact, formatDate, cn } from "@/lib/utils"
-import { CalendarCheck, Check, ChevronLeft, ChevronRight, Sparkles, X } from "lucide-react"
+import { CalendarCheck, Check, ChevronLeft, ChevronRight, Inbox, Sparkles, Wand2, X } from "lucide-react"
 
 interface TxnReview {
   sf_txn_id: string
@@ -14,6 +15,13 @@ interface TxnReview {
   bill_id: string | null
   income_source_id: string | null
   debt_id: string | null
+  category: string | null
+  auto?: boolean
+}
+
+interface RuleRow {
+  merchant_key: string
+  kind: "spending" | "transfer" | "ignore"
   category: string | null
 }
 
@@ -29,18 +37,21 @@ const toISO = (d: Date) => {
 }
 
 /**
- * The daily transaction check-in: every synced bank transaction for a
- * chosen day gets matched to a planned bill / income / debt payment,
- * marked as a transfer, or categorized as spending.
+ * The transaction inbox: every synced bank transaction gets matched to a
+ * planned bill / income / debt payment, marked as a transfer, or
+ * categorized as spending. Categorizing a merchant teaches a rule that
+ * auto-applies to its future transactions, so the inbox keeps shrinking.
  */
 export function DailyReview() {
   const { useMockMode, householdId } = useAuth()
   const { bills, incomeSources, debts, billCategories } = useAppData()
 
+  const [view, setView] = useState<"inbox" | "day">("inbox")
   const [day, setDay] = useState(() => toISO(new Date()))
   const [monthTxns, setMonthTxns] = useState<ReviewTxn[]>([])
   const [accounts, setAccounts] = useState<Map<string, AccountRow>>(new Map())
   const [reviews, setReviews] = useState<Map<string, TxnReview>>(new Map())
+  const [rules, setRules] = useState<Map<string, RuleRow>>(new Map())
   const [loading, setLoading] = useState(true)
   const [expandedTxn, setExpandedTxn] = useState<string | null>(null)
 
@@ -54,7 +65,7 @@ export function DailyReview() {
       const monthStart = `${monthKey}-01`
       const end = new Date(monthStart + "T00:00")
       end.setMonth(end.getMonth() + 1)
-      const [acctRes, txnRes, revRes] = await Promise.all([
+      const [acctRes, txnRes, revRes, ruleRes] = await Promise.all([
         supabase
           .from("simplefin_accounts")
           .select("id, name, display_name, account_kind, linked_debt_id")
@@ -70,9 +81,14 @@ export function DailyReview() {
           .limit(2000),
         supabase
           .from("txn_reviews")
-          .select("sf_txn_id, kind, bill_id, income_source_id, debt_id, category")
+          .select("sf_txn_id, kind, bill_id, income_source_id, debt_id, category, auto")
           .eq("household_id", householdId)
           .limit(5000),
+        supabase
+          .from("merchant_rules")
+          .select("merchant_key, kind, category")
+          .eq("household_id", householdId)
+          .limit(2000),
       ])
       if (cancelled) return
       setAccounts(new Map((acctRes.data ?? []).map(a => [a.id, {
@@ -82,10 +98,41 @@ export function DailyReview() {
       }])))
       setMonthTxns((txnRes.data ?? []).map(t => ({ ...t, amount: Number(t.amount) })))
       setReviews(new Map(((revRes.data ?? []) as TxnReview[]).map(r => [r.sf_txn_id, r])))
+      setRules(new Map(((ruleRes.data ?? []) as RuleRow[]).map(r => [r.merchant_key, r])))
       setLoading(false)
     })()
     return () => { cancelled = true }
   }, [useMockMode, householdId, monthKey])
+
+  // Learned rules auto-apply to anything still unreviewed
+  useEffect(() => {
+    if (loading || useMockMode || !householdId || rules.size === 0) return
+    const pending = monthTxns
+      .filter(t => !reviews.has(t.id))
+      .map(t => ({ t, rule: rules.get(normalizeMerchant(t.description)) }))
+      .filter((x): x is { t: ReviewTxn; rule: RuleRow } => !!x.rule)
+    if (pending.length === 0) return
+    const rows: TxnReview[] = pending.map(({ t, rule }) => ({
+      sf_txn_id: t.id,
+      kind: rule.kind,
+      bill_id: null,
+      income_source_id: null,
+      debt_id: null,
+      category: rule.category,
+      auto: true,
+    }))
+    setReviews(prev => {
+      const next = new Map(prev)
+      for (const r of rows) next.set(r.sf_txn_id, r)
+      return next
+    })
+    supabase
+      .from("txn_reviews")
+      .upsert(rows.map(r => ({ household_id: householdId, ...r })), { onConflict: "sf_txn_id" })
+      .then(({ error }) => {
+        if (error) console.error("DailyReview: rule auto-apply failed", error)
+      })
+  }, [loading, useMockMode, householdId, monthTxns, rules, reviews])
 
   const dayTxns = useMemo(
     () => monthTxns
@@ -94,8 +141,15 @@ export function DailyReview() {
     [monthTxns, day]
   )
 
+  // Oldest first: work through the backlog in order
+  const inboxTxns = useMemo(
+    () => monthTxns
+      .filter(t => !reviews.has(t.id))
+      .sort((a, b) => a.posted.localeCompare(b.posted) || Math.abs(b.amount) - Math.abs(a.amount)),
+    [monthTxns, reviews]
+  )
+
   const reviewedToday = dayTxns.filter(t => reviews.has(t.id)).length
-  const monthUnreviewed = monthTxns.filter(t => !reviews.has(t.id)).length
 
   // Month-to-date spending by category, from categorized reviews
   const spendingByCategory = useMemo(() => {
@@ -109,8 +163,8 @@ export function DailyReview() {
     return [...sums.entries()].sort((a, b) => b[1] - a[1])
   }, [monthTxns, reviews])
 
-  const assign = async (txn: ReviewTxn, review: Omit<TxnReview, "sf_txn_id">) => {
-    const row: TxnReview = { sf_txn_id: txn.id, ...review }
+  const assign = async (txn: ReviewTxn, review: Omit<TxnReview, "sf_txn_id" | "auto">) => {
+    const row: TxnReview = { sf_txn_id: txn.id, auto: false, ...review }
     setReviews(prev => new Map(prev).set(txn.id, row))
     setExpandedTxn(null)
     const { error } = await supabase
@@ -123,6 +177,20 @@ export function DailyReview() {
         next.delete(txn.id)
         return next
       })
+      return
+    }
+    // Teach the rule: this merchant gets this treatment from now on
+    // (planned bill/income/debt matches stay date-driven heuristics)
+    if (review.kind === "spending" || review.kind === "transfer" || review.kind === "ignore") {
+      const key = normalizeMerchant(txn.description)
+      if (key) {
+        const rule: RuleRow = { merchant_key: key, kind: review.kind, category: review.category }
+        setRules(prev => new Map(prev).set(key, rule))
+        const { error: ruleErr } = await supabase
+          .from("merchant_rules")
+          .upsert({ household_id: householdId!, ...rule }, { onConflict: "household_id,merchant_key" })
+        if (ruleErr) console.error("DailyReview: rule save failed", ruleErr)
+      }
     }
   }
 
@@ -133,11 +201,53 @@ export function DailyReview() {
       next.delete(txn.id)
       return next
     })
+    // Undoing a review retires the matching rule (auto or not) — otherwise
+    // the rule would immediately re-apply and undo would look broken
+    if (prev && (prev.kind === "spending" || prev.kind === "transfer" || prev.kind === "ignore")) {
+      const key = normalizeMerchant(txn.description)
+      const rule = key ? rules.get(key) : undefined
+      if (key && rule && rule.kind === prev.kind && rule.category === prev.category) {
+        setRules(m => {
+          const next = new Map(m)
+          next.delete(key)
+          return next
+        })
+        await supabase.from("merchant_rules").delete()
+          .eq("household_id", householdId!).eq("merchant_key", key)
+      }
+    }
     const { error } = await supabase.from("txn_reviews").delete().eq("sf_txn_id", txn.id)
     if (error && prev) {
       console.error("DailyReview: clear failed", error)
       setReviews(m => new Map(m).set(txn.id, prev))
     }
+  }
+
+  const acceptAllSuggestions = async () => {
+    const rows: TxnReview[] = []
+    for (const txn of inboxTxns) {
+      const s = suggestForTxn(txn, monthTxns, accounts, bills, incomeSources, debts)
+      if (!s) continue
+      rows.push({
+        sf_txn_id: txn.id,
+        kind: s.kind,
+        bill_id: s.kind === "bill" ? s.refId ?? null : null,
+        income_source_id: s.kind === "income" ? s.refId ?? null : null,
+        debt_id: s.kind === "debt" ? s.refId ?? null : null,
+        category: null,
+        auto: false,
+      })
+    }
+    if (rows.length === 0) return
+    setReviews(prev => {
+      const next = new Map(prev)
+      for (const r of rows) next.set(r.sf_txn_id, r)
+      return next
+    })
+    const { error } = await supabase
+      .from("txn_reviews")
+      .upsert(rows.map(r => ({ household_id: householdId!, ...r })), { onConflict: "sf_txn_id" })
+    if (error) console.error("DailyReview: accept-all failed", error)
   }
 
   const reviewLabel = (r: TxnReview): { label: string; color?: string } => {
@@ -163,6 +273,110 @@ export function DailyReview() {
   if (useMockMode) return null
 
   const isToday = day === toISO(new Date())
+  const suggestedCount = inboxTxns.filter(t => suggestForTxn(t, monthTxns, accounts, bills, incomeSources, debts)).length
+
+  const renderTxnRow = (txn: ReviewTxn, showDate: boolean) => {
+    const review = reviews.get(txn.id)
+    const account = accounts.get(txn.account_id)
+    const suggestion = review ? null : suggestForTxn(txn, monthTxns, accounts, bills, incomeSources, debts)
+    const expanded = expandedTxn === txn.id
+
+    return (
+      <div key={txn.id} className="rounded-lg border border-border p-3 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-sm font-medium truncate">{txn.description || "(no description)"}</p>
+            <p className="text-[11px] text-muted-foreground truncate">
+              {showDate && <>{formatDate(txn.posted)} · </>}{account?.label}
+            </p>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <span className={cn("text-sm font-semibold tabular-nums", txn.amount > 0 ? "text-success" : "")}>
+              {txn.amount > 0 ? "+" : "−"}{formatCurrencyExact(Math.abs(txn.amount))}
+            </span>
+            {review && (
+              <button type="button" onClick={() => clear(txn)} title="Undo" className="text-muted-foreground hover:text-foreground">
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {review ? (
+          (() => {
+            const { label, color } = reviewLabel(review)
+            return (
+              <div className="flex items-center gap-1.5 text-xs">
+                <Check className="h-3.5 w-3.5 text-success" />
+                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
+                <span className="text-muted-foreground">{label}</span>
+                {review.auto && (
+                  <span className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground/70">
+                    <Wand2 className="h-2.5 w-2.5" /> auto
+                  </span>
+                )}
+              </div>
+            )
+          })()
+        ) : (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {suggestion && (
+              <button
+                type="button"
+                onClick={() => assign(txn, {
+                  kind: suggestion.kind,
+                  bill_id: suggestion.kind === "bill" ? suggestion.refId ?? null : null,
+                  income_source_id: suggestion.kind === "income" ? suggestion.refId ?? null : null,
+                  debt_id: suggestion.kind === "debt" ? suggestion.refId ?? null : null,
+                  category: null,
+                })}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-primary/15 text-primary border border-primary/30 hover:bg-primary/25 transition-colors"
+              >
+                <Sparkles className="h-3 w-3" /> {suggestion.label}
+              </button>
+            )}
+            {!expanded ? (
+              <button
+                type="button"
+                onClick={() => setExpandedTxn(txn.id)}
+                className="px-2.5 py-1 rounded-full text-xs border border-border text-muted-foreground hover:border-primary/50 transition-colors"
+              >
+                Categorize…
+              </button>
+            ) : (
+              <>
+                {billCategories.map(cat => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => assign(txn, { kind: "spending", bill_id: null, income_source_id: null, debt_id: null, category: cat.name })}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] border border-border text-muted-foreground hover:border-primary/50 transition-colors"
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: cat.color }} />
+                    {cat.name}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={() => assign(txn, { kind: "transfer", bill_id: null, income_source_id: null, debt_id: null, category: null })}
+                  className="px-2 py-1 rounded-full text-[11px] border border-border text-muted-foreground hover:border-primary/50 transition-colors"
+                >
+                  Transfer
+                </button>
+                <button
+                  type="button"
+                  onClick={() => assign(txn, { kind: "ignore", bill_id: null, income_source_id: null, debt_id: null, category: null })}
+                  className="px-2 py-1 rounded-full text-[11px] border border-border text-muted-foreground hover:border-primary/50 transition-colors"
+                >
+                  Skip
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+    )
+  }
 
   return (
     <Card>
@@ -172,7 +386,36 @@ export function DailyReview() {
             <CalendarCheck className="h-5 w-5 text-muted-foreground" />
             Daily Review
           </CardTitle>
-          <div className="flex items-center gap-1">
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setView("inbox")}
+              className={cn(
+                "inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs border transition-colors",
+                view === "inbox"
+                  ? "border-primary bg-primary/15 text-foreground"
+                  : "border-border bg-card text-muted-foreground hover:border-primary/50"
+              )}
+            >
+              <Inbox className="h-3 w-3" /> To review{!loading && ` (${inboxTxns.length})`}
+            </button>
+            <button
+              type="button"
+              onClick={() => setView("day")}
+              className={cn(
+                "px-2.5 py-1 rounded-full text-xs border transition-colors",
+                view === "day"
+                  ? "border-primary bg-primary/15 text-foreground"
+                  : "border-border bg-card text-muted-foreground hover:border-primary/50"
+              )}
+            >
+              By day
+            </button>
+          </div>
+        </div>
+
+        {view === "day" && (
+          <div className="flex items-center gap-1 pt-1">
             <Button variant="outline" size="sm" className="h-8 w-8 p-0" onClick={() => shiftDay(-1)}>
               <ChevronLeft className="h-4 w-4" />
             </Button>
@@ -191,117 +434,46 @@ export function DailyReview() {
               </Button>
             )}
           </div>
-        </div>
+        )}
+
         <p className="text-xs text-muted-foreground">
-          {dayTxns.length === 0
-            ? `No bank activity on ${formatDate(day)}.`
-            : `${reviewedToday} of ${dayTxns.length} reviewed on ${formatDate(day)}`}
-          {monthUnreviewed > 0 && ` · ${monthUnreviewed} unreviewed this month`}
+          {view === "day"
+            ? dayTxns.length === 0
+              ? `No bank activity on ${formatDate(day)}.`
+              : `${reviewedToday} of ${dayTxns.length} reviewed on ${formatDate(day)}`
+            : inboxTxns.length === 0 && !loading
+              ? "Every transaction this month is sorted. Eyes on every dollar."
+              : `${inboxTxns.length} transactions need a decision this month`}
         </p>
       </CardHeader>
       <CardContent className="space-y-2">
         {loading && <p className="text-sm text-muted-foreground animate-pulse">Loading bank activity…</p>}
 
-        {!loading && dayTxns.map(txn => {
-          const review = reviews.get(txn.id)
-          const account = accounts.get(txn.account_id)
-          const suggestion = review ? null : suggestForTxn(txn, monthTxns, accounts, bills, incomeSources, debts)
-          const expanded = expandedTxn === txn.id
+        {!loading && view === "inbox" && (
+          <>
+            {suggestedCount > 1 && (
+              <Button variant="outline" size="sm" className="w-full" onClick={acceptAllSuggestions}>
+                <Sparkles className="h-4 w-4" /> Accept all {suggestedCount} suggestions
+              </Button>
+            )}
+            {inboxTxns.map(txn => renderTxnRow(txn, true))}
+            {inboxTxns.length === 0 && (
+              <p className="text-sm text-success flex items-center gap-1.5">
+                <Check className="h-4 w-4" /> Inbox zero — everything this month is sorted.
+              </p>
+            )}
+          </>
+        )}
 
-          return (
-            <div key={txn.id} className="rounded-lg border border-border p-3 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <p className="text-sm font-medium truncate">{txn.description || "(no description)"}</p>
-                  <p className="text-[11px] text-muted-foreground truncate">{account?.label}</p>
-                </div>
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className={cn("text-sm font-semibold tabular-nums", txn.amount > 0 ? "text-success" : "")}>
-                    {txn.amount > 0 ? "+" : "−"}{formatCurrencyExact(Math.abs(txn.amount))}
-                  </span>
-                  {review && (
-                    <button type="button" onClick={() => clear(txn)} title="Undo" className="text-muted-foreground hover:text-foreground">
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {review ? (
-                (() => {
-                  const { label, color } = reviewLabel(review)
-                  return (
-                    <div className="flex items-center gap-1.5 text-xs">
-                      <Check className="h-3.5 w-3.5 text-success" />
-                      <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
-                      <span className="text-muted-foreground">{label}</span>
-                    </div>
-                  )
-                })()
-              ) : (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {suggestion && (
-                    <button
-                      type="button"
-                      onClick={() => assign(txn, {
-                        kind: suggestion.kind,
-                        bill_id: suggestion.kind === "bill" ? suggestion.refId ?? null : null,
-                        income_source_id: suggestion.kind === "income" ? suggestion.refId ?? null : null,
-                        debt_id: suggestion.kind === "debt" ? suggestion.refId ?? null : null,
-                        category: null,
-                      })}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium bg-primary/15 text-primary border border-primary/30 hover:bg-primary/25 transition-colors"
-                    >
-                      <Sparkles className="h-3 w-3" /> {suggestion.label}
-                    </button>
-                  )}
-                  {!expanded ? (
-                    <button
-                      type="button"
-                      onClick={() => setExpandedTxn(txn.id)}
-                      className="px-2.5 py-1 rounded-full text-xs border border-border text-muted-foreground hover:border-primary/50 transition-colors"
-                    >
-                      Categorize…
-                    </button>
-                  ) : (
-                    <>
-                      {billCategories.map(cat => (
-                        <button
-                          key={cat.id}
-                          type="button"
-                          onClick={() => assign(txn, { kind: "spending", bill_id: null, income_source_id: null, debt_id: null, category: cat.name })}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] border border-border text-muted-foreground hover:border-primary/50 transition-colors"
-                        >
-                          <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: cat.color }} />
-                          {cat.name}
-                        </button>
-                      ))}
-                      <button
-                        type="button"
-                        onClick={() => assign(txn, { kind: "transfer", bill_id: null, income_source_id: null, debt_id: null, category: null })}
-                        className="px-2 py-1 rounded-full text-[11px] border border-border text-muted-foreground hover:border-primary/50 transition-colors"
-                      >
-                        Transfer
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => assign(txn, { kind: "ignore", bill_id: null, income_source_id: null, debt_id: null, category: null })}
-                        className="px-2 py-1 rounded-full text-[11px] border border-border text-muted-foreground hover:border-primary/50 transition-colors"
-                      >
-                        Skip
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
-            </div>
-          )
-        })}
-
-        {!loading && dayTxns.length > 0 && reviewedToday === dayTxns.length && (
-          <p className="text-sm text-success flex items-center gap-1.5">
-            <Check className="h-4 w-4" /> All of {formatDate(day)} reviewed. Nice.
-          </p>
+        {!loading && view === "day" && (
+          <>
+            {dayTxns.map(txn => renderTxnRow(txn, false))}
+            {dayTxns.length > 0 && reviewedToday === dayTxns.length && (
+              <p className="text-sm text-success flex items-center gap-1.5">
+                <Check className="h-4 w-4" /> All of {formatDate(day)} reviewed. Nice.
+              </p>
+            )}
+          </>
         )}
 
         {spendingByCategory.length > 0 && (

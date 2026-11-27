@@ -17,15 +17,15 @@ export const CATEGORY_COLORS = [
   "#6366A8", // indigo
 ] as const
 
-export const DEFAULT_BILL_CATEGORIES: { name: string; color: string }[] = [
-  { name: "Housing", color: "#5B79A8" },
-  { name: "Utilities", color: "#C49A3C" },
-  { name: "Insurance", color: "#6B8599" },
-  { name: "Subscriptions", color: "#8B7EB8" },
-  { name: "Food", color: "#7DA47D" },
-  { name: "Transport", color: "#5C9E9E" },
-  { name: "Health", color: "#CD6B6B" },
-  { name: "Personal", color: "#C46B8A" },
-  { name: "Debt", color: "#C2785C" },
-  { name: "Other", color: "#8C8578" },
+export const DEFAULT_BILL_CATEGORIES: { name: string; color: string; classification: "need" | "want" | null }[] = [
+  { name: "Housing", color: "#5B79A8", classification: "need" },
+  { name: "Utilities", color: "#C49A3C", classification: "need" },
+  { name: "Insurance", color: "#6B8599", classification: "need" },
+  { name: "Subscriptions", color: "#8B7EB8", classification: "want" },
+  { name: "Food", color: "#7DA47D", classification: "need" },
+  { name: "Transport", color: "#5C9E9E", classification: "need" },
+  { name: "Health", color: "#CD6B6B", classification: "need" },
+  { name: "Personal", color: "#C46B8A", classification: "want" },
+  { name: "Debt", color: "#C2785C", classification: "need" },
+  { name: "Other", color: "#8C8578", classification: null },
 ]

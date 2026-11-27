@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button"
 import { DebtFreeCountdown } from "@/components/DebtFreeCountdown"
 import { CashFlowRegister } from "@/components/CashFlowRegister"
 import { CashAccountsCard } from "@/components/CashAccountsCard"
+import { FiftyThirtyTwentyCard } from "@/components/FiftyThirtyTwentyCard"
 import {
   TrendingDown,
   Flame,
@@ -461,6 +462,7 @@ export function Dashboard() {
 
       {/* Cash accounts + cash flow register */}
       <CashAccountsCard />
+      <FiftyThirtyTwentyCard />
       <CashFlowRegister />
 
       {/* Bottom row */}
