@@ -17,7 +17,7 @@ export interface AccountInfo {
 }
 
 export interface TxnSuggestion {
-  kind: "bill" | "income" | "debt" | "transfer"
+  kind: "bill" | "income" | "debt" | "transfer" | "ignore"
   refId?: string
   label: string
 }
@@ -80,11 +80,28 @@ export function suggestForTxn(
     return { kind: "transfer", label: "Transfer between accounts" }
   }
 
-  // A payment-shaped transaction on (or twin-matched to) a liability
-  // account is a debt payment on its linked debt
-  if (isLiability && info?.linked_debt_id && PAYMENT_PATTERN.test(txn.description)) {
-    const debt = debts.find(d => d.id === info.linked_debt_id)
-    if (debt) return { kind: "debt", refId: debt.id, label: `Payment on ${debt.name}` }
+  // A payment-shaped transaction on a liability account: when the cash
+  // side of the same payment is also synced (a mirrored opposite amount
+  // on a cash account within 3 days), that side carries the payment and
+  // this one is just its reflection — counting both would double it.
+  if (isLiability && PAYMENT_PATTERN.test(txn.description)) {
+    const liab = (id: string) => {
+      const k = accounts.get(id)?.kind
+      return k === "credit_card" || k === "loan"
+    }
+    const cashTwin = all.find(t =>
+      t.id !== txn.id &&
+      !liab(t.account_id) &&
+      Math.abs(t.amount + txn.amount) <= 1 &&
+      dayDiff(t.posted, txn.posted) <= 3
+    )
+    if (cashTwin) {
+      return { kind: "ignore", label: "Card payment — counted on the bank side" }
+    }
+    if (info?.linked_debt_id) {
+      const debt = debts.find(d => d.id === info.linked_debt_id)
+      if (debt) return { kind: "debt", refId: debt.id, label: `Payment on ${debt.name}` }
+    }
   }
 
   const windowStart = new Date(txn.posted + "T00:00")
