@@ -341,7 +341,9 @@ export function getHighestImpactAction(debts: Debt[]): {
   // Paying extra on a paused-interest deferment saves nothing right now;
   // same for RAP loans, where unpaid interest is waived anyway
   const candidates = debts.filter(d =>
-    !(isInDeferment(d) && d.deferment_interest_accrues === false) && d.payment_plan !== "rap"
+    d.current_balance > 0.01
+    && !(isInDeferment(d) && d.deferment_interest_accrues === false)
+    && d.payment_plan !== "rap"
   )
   if (candidates.length === 0) return null
 

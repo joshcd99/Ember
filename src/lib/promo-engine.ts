@@ -19,6 +19,8 @@ export interface PromoProjection {
 
 /** Active promos (balance outstanding, deadline in the future), earliest deadline first */
 export function activePromos(debt: Debt, asOf: Date = new Date()): DebtPromo[] {
+  // A paid-off debt has no live promos, whatever rows remain attached
+  if (debt.current_balance <= 0.01) return []
   return (debt.promos ?? [])
     .filter(p => p.promo_balance > 0.01 && new Date(p.promo_end_date + "T00:00") > asOf)
     .sort((a, b) => a.promo_end_date.localeCompare(b.promo_end_date))
